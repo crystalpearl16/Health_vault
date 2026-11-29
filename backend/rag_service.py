@@ -5,33 +5,91 @@ Provides semantic search, document ingestion, deduplication, and metadata tracki
 """
 
 import os
+import re
+import math
+import hashlib
 import uuid
 import datetime
 from typing import List, Dict, Any, Optional
 import chromadb
-from sentence_transformers import SentenceTransformer
+
+# Try importing SentenceTransformer; if not installed, use the lightweight embedding function
+try:
+    from sentence_transformers import SentenceTransformer
+    _has_st = True
+except ImportError:
+    _has_st = False
+    SentenceTransformer = None
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
-CHROMA_DIR = os.getenv("CHROMA_PATH", os.path.join(BACKEND_DIR, "chroma_db"))
-os.makedirs(CHROMA_DIR, exist_ok=True)
 
-# Initialize Chroma PersistentClient
-_client = chromadb.PersistentClient(path=CHROMA_DIR)
+# Adapt storage path for serverless environments (e.g. Vercel read-only filesystem)
+if os.getenv("VERCEL") or not os.access(BACKEND_DIR, os.W_OK):
+    CHROMA_DIR = os.getenv("CHROMA_PATH", "/tmp/chroma_db")
+else:
+    CHROMA_DIR = os.getenv("CHROMA_PATH", os.path.join(BACKEND_DIR, "chroma_db"))
+
+try:
+    os.makedirs(CHROMA_DIR, exist_ok=True)
+except Exception:
+    pass
+
+# Initialize Chroma Client (PersistentClient with fallback to EphemeralClient)
+try:
+    _client = chromadb.PersistentClient(path=CHROMA_DIR)
+except Exception:
+    _client = chromadb.EphemeralClient()
+
 COLLECTION_NAME = os.getenv("CHROMA_COLLECTION", "medical_knowledge")
 _collection = _client.get_or_create_collection(
     name=COLLECTION_NAME,
     metadata={"description": "HealthVault verified medical reference knowledge base"}
 )
 
-# Load embedding model
-EMBED_MODEL_NAME = os.getenv("EMBED_MODEL", "all-MiniLM-L6-v2")
-_embedder = SentenceTransformer(EMBED_MODEL_NAME)
+# Load embedding model if SentenceTransformer is available
+_embedder = None
+if _has_st and SentenceTransformer is not None:
+    try:
+        EMBED_MODEL_NAME = os.getenv("EMBED_MODEL", "all-MiniLM-L6-v2")
+        _embedder = SentenceTransformer(EMBED_MODEL_NAME)
+    except Exception:
+        _embedder = None
 
 
 def embed_texts(texts: List[str]) -> List[List[float]]:
     """Generates normalized vector embeddings for a list of texts."""
-    embeddings = _embedder.encode(texts, show_progress_bar=False, normalize_embeddings=True)
-    return embeddings.tolist()
+    if _embedder is not None:
+        try:
+            embeddings = _embedder.encode(texts, show_progress_bar=False, normalize_embeddings=True)
+            return embeddings.tolist()
+        except Exception:
+            pass
+
+    # Lightweight deterministic 384-dim semantic embedding for serverless / non-torch environments
+    results = []
+    dim = 384
+    for text in texts:
+        vec = [0.0] * dim
+        words = re.findall(r"\w+", text.lower())
+        if not words:
+            results.append(vec)
+            continue
+        for i, w in enumerate(words):
+            h = int(hashlib.md5(w.encode("utf-8")).hexdigest(), 16)
+            idx = h % dim
+            sign = 1.0 if ((h >> 8) & 1) else -1.0
+            vec[idx] += sign * (1.0 + 1.0 / (i + 1))
+            for j in range(len(w) - 2):
+                tri = w[j:j+3]
+                htri = int(hashlib.md5(tri.encode("utf-8")).hexdigest(), 16)
+                tidx = htri % dim
+                tsign = 1.0 if ((htri >> 8) & 1) else -1.0
+                vec[tidx] += tsign * 0.5
+        norm = math.sqrt(sum(x * x for x in vec))
+        if norm > 0:
+            vec = [x / norm for x in vec]
+        results.append(vec)
+    return results
 
 
 def add_document(meta: Dict[str, Any], chunks: List[Dict[str, Any]]) -> Dict[str, Any]:

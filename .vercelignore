@@ -1,0 +1,20 @@
+# Local virtual environments
+backend/venv/
+.venv/
+
+# Python test suite & caches
+backend/tests/
+.pytest_cache/
+backend/.pytest_cache/
+**/__pycache__/
+*.pyc
+
+# Local vector store & user uploads (ephemeral in serverless)
+backend/chroma_db/
+backend/uploaded_docs/
+test_chroma/
+
+# Git & docs
+.git/
+.github/
+DELIVERABLE.md

@@ -55,7 +55,18 @@ def startup_event():
         print(f"Startup notice: Knowledge base init deferred ({exc})")
 
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "healthvault.db")
+BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+if os.getenv("VERCEL") or not os.access(BACKEND_DIR, os.W_OK):
+    DB_PATH = "/tmp/healthvault.db"
+    src_db = os.path.join(BACKEND_DIR, "healthvault.db")
+    if os.path.exists(src_db) and not os.path.exists(DB_PATH):
+        try:
+            import shutil
+            shutil.copy2(src_db, DB_PATH)
+        except Exception:
+            pass
+else:
+    DB_PATH = os.path.join(BACKEND_DIR, "healthvault.db")
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)

@@ -9,9 +9,21 @@ import re
 import uuid
 import datetime
 from typing import List, Dict, Any, Tuple, Optional
-import fitz  # PyMuPDF
 import httpx
 from bs4 import BeautifulSoup
+
+# Try importing pypdf first (lightweight, ~400KB), with fallback to PyMuPDF (fitz)
+try:
+    import pypdf
+    _has_pypdf = True
+except ImportError:
+    _has_pypdf = False
+
+try:
+    import fitz
+    _has_fitz = True
+except ImportError:
+    _has_fitz = False
 
 
 def clean_text(text: str) -> str:
@@ -117,37 +129,68 @@ def extract_pdf_document(
     version: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """
-    Extracts text from a local PDF file page-by-page using PyMuPDF.
+    Extracts text from a local PDF file page-by-page using pypdf or PyMuPDF.
     Returns (document_metadata, list_of_chunks).
     """
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"PDF file not found: {file_path}")
 
-    doc = fitz.open(file_path)
     doc_id = f"pdf-{uuid.uuid4().hex[:12]}"
-    meta = doc.metadata or {}
-
-    doc_title = title or meta.get("title") or os.path.basename(file_path)
-    doc_publisher = publisher or meta.get("author") or "Clinical Reference"
-    
-    total_pages = len(doc)
     all_chunks: List[Dict[str, Any]] = []
+    total_pages = 0
+    doc_title = title or os.path.basename(file_path)
+    doc_publisher = publisher or "Clinical Reference"
+    doc_date = publication_date or "Unknown"
 
-    for page_idx in range(total_pages):
-        page = doc[page_idx]
-        page_num = page_idx + 1
-        page_text = page.get_text("text")
-        
-        page_chunks = chunk_text(
-            full_text=page_text,
-            chunk_size=600,
-            chunk_overlap=120,
-            page=page_num,
-            section=f"Page {page_num}"
-        )
-        all_chunks.extend(page_chunks)
+    if _has_pypdf:
+        reader = pypdf.PdfReader(file_path)
+        total_pages = len(reader.pages)
+        meta = reader.metadata or {}
+        if not title and hasattr(meta, "title") and meta.title:
+            doc_title = str(meta.title)
+        if not publisher and hasattr(meta, "author") and meta.author:
+            doc_publisher = str(meta.author)
 
-    doc.close()
+        for page_idx in range(total_pages):
+            page_num = page_idx + 1
+            try:
+                page_text = reader.pages[page_idx].extract_text() or ""
+            except Exception:
+                page_text = ""
+            
+            page_chunks = chunk_text(
+                full_text=page_text,
+                chunk_size=600,
+                chunk_overlap=120,
+                page=page_num,
+                section=f"Page {page_num}"
+            )
+            all_chunks.extend(page_chunks)
+
+    elif _has_fitz:
+        doc = fitz.open(file_path)
+        meta = doc.metadata or {}
+        doc_title = title or meta.get("title") or os.path.basename(file_path)
+        doc_publisher = publisher or meta.get("author") or "Clinical Reference"
+        doc_date = publication_date or meta.get("creationDate") or "Unknown"
+        total_pages = len(doc)
+
+        for page_idx in range(total_pages):
+            page = doc[page_idx]
+            page_num = page_idx + 1
+            page_text = page.get_text("text")
+            
+            page_chunks = chunk_text(
+                full_text=page_text,
+                chunk_size=600,
+                chunk_overlap=120,
+                page=page_num,
+                section=f"Page {page_num}"
+            )
+            all_chunks.extend(page_chunks)
+        doc.close()
+    else:
+        raise RuntimeError("No PDF extraction library available (install pypdf or pymupdf).")
 
     document_meta = {
         "document_id": doc_id,
