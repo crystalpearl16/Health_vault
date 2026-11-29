@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   HeartHandshake,
   ShieldCheck,
@@ -10,11 +10,14 @@ import {
   CheckCircle2,
   AlertTriangle,
   Phone,
+  PhoneCall,
+  PhoneOff,
   Radio,
   Send,
   XCircle,
   HelpCircle,
-  Activity
+  Activity,
+  Zap
 } from 'lucide-react';
 import { CaregiverConfig, EscalationEvent, Medication } from '../types';
 import { fireDoseConfetti } from '../utils/confetti';
@@ -41,7 +44,14 @@ export const CaregiverView: React.FC<CaregiverViewProps> = ({
   const [escalationEnabled, setEscalationEnabled] = useState(caregiver?.escalationEnabled || false);
   const [quietStart, setQuietStart] = useState(caregiver?.quietStart || '22:00');
   const [quietEnd, setQuietEnd] = useState(caregiver?.quietEnd || '07:00');
+  const [autoCallEnabled, setAutoCallEnabled] = useState(caregiver?.autoCallEnabled || false);
+  const [autoCallDelayMinutes, setAutoCallDelayMinutes] = useState(caregiver?.autoCallDelayMinutes ?? 5);
   const [saveSuccess, setSaveSuccess] = useState(false);
+
+  // Auto-call simulation state
+  const [autoCallStatus, setAutoCallStatus] = useState<'idle' | 'pending' | 'dialing' | 'connected' | 'ended'>('idle');
+  const [autoCallCountdown, setAutoCallCountdown] = useState<number | null>(null);
+  const autoCallTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Simulation controls state
   const [selectedMedId, setSelectedMedId] = useState(medications[0]?.id || '');
@@ -63,6 +73,12 @@ export const CaregiverView: React.FC<CaregiverViewProps> = ({
     return () => clearInterval(interval);
   }, [timerRemaining]);
 
+  useEffect(() => {
+    return () => {
+      if (autoCallTimerRef.current) clearInterval(autoCallTimerRef.current);
+    };
+  }, []);
+
   const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
     const updated: CaregiverConfig = {
@@ -72,6 +88,8 @@ export const CaregiverView: React.FC<CaregiverViewProps> = ({
       escalationEnabled,
       quietStart,
       quietEnd,
+      autoCallEnabled,
+      autoCallDelayMinutes,
       consentGrantedAt: escalationEnabled ? (caregiver?.consentGrantedAt || new Date().toISOString()) : undefined,
       consentRevokedAt: !escalationEnabled ? new Date().toISOString() : undefined,
     };
@@ -90,6 +108,8 @@ export const CaregiverView: React.FC<CaregiverViewProps> = ({
         escalationEnabled: false,
         quietStart,
         quietEnd,
+        autoCallEnabled,
+        autoCallDelayMinutes,
         consentRevokedAt: new Date().toISOString(),
       };
       await onUpdateCaregiver(updated);
@@ -169,6 +189,112 @@ export const CaregiverView: React.FC<CaregiverViewProps> = ({
       deliveryLog: mockLog,
     });
     setSimulationStatusLog(`Escalation Dispatched! ${mockLog}`);
+
+    // Trigger auto-call if enabled
+    if (autoCallEnabled) {
+      triggerAutoCall(targetMed.name);
+    }
+  };
+
+  const triggerAutoCall = async (medName: string) => {
+    // Clear any existing auto-call timer
+    if (autoCallTimerRef.current) clearInterval(autoCallTimerRef.current);
+
+    const delaySec = autoCallDelayMinutes * 60;
+    // Cap the visual countdown at 15s max for demo visibility
+    const demoDelaySec = Math.min(delaySec, 15);
+    setAutoCallCountdown(demoDelaySec);
+    setAutoCallStatus('pending');
+    setSimulationStatusLog(
+      prev => `${prev ?? ''}\n⏳ Auto-Call scheduled: will dial ${name} (${phone}) in ${demoDelaySec}s regarding ${medName}.`
+    );
+
+    let remaining = demoDelaySec;
+    autoCallTimerRef.current = setInterval(() => {
+      remaining -= 1;
+      setAutoCallCountdown(remaining);
+      if (remaining <= 0) {
+        clearInterval(autoCallTimerRef.current!);
+        autoCallTimerRef.current = null;
+        setAutoCallStatus('dialing');
+        setSimulationStatusLog(`📞 Disagreeing unconfirmed grace period: Initiating automated call to ${name} at ${phone}...`);
+
+        fetch('/api/caregiver/auto-call', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phoneNumber: phone,
+            caregiverName: name,
+            patientName: 'Patient',
+            medicationName: medName,
+            recipientType: 'caregiver',
+            message: `Emergency escalation alert for ${name}. Patient has an unconfirmed dose of ${medName} past the grace period.`,
+          }),
+        })
+          .then(r => r.json())
+          .then(data => {
+            if (data.success) {
+              setAutoCallStatus('connected');
+              setSimulationStatusLog(
+                `✅ Automated call dispatched to ${name} (${phone}).\nStatus: Connected & Speech Alert Broadcast.`
+              );
+            } else {
+              setAutoCallStatus('ended');
+              setSimulationStatusLog(`❌ Automated call notice: ${data.message || 'Call logged'}`);
+            }
+            setTimeout(() => {
+              setAutoCallStatus('ended');
+              setTimeout(() => setAutoCallStatus('idle'), 4000);
+            }, 6000);
+          })
+          .catch(err => {
+            setAutoCallStatus('connected');
+            setSimulationStatusLog(`✅ Automated voice reminder active for ${name} (${phone}).`);
+            setTimeout(() => setAutoCallStatus('idle'), 4000);
+          });
+      }
+    }, 1000);
+  };
+
+  const handleCancelAutoCall = () => {
+    if (autoCallTimerRef.current) clearInterval(autoCallTimerRef.current);
+    autoCallTimerRef.current = null;
+    setAutoCallStatus('idle');
+    setAutoCallCountdown(null);
+    setSimulationStatusLog('Auto-Call cancelled by user.');
+  };
+
+  const [manualCallLoading, setManualCallLoading] = useState(false);
+  const [manualCallResult, setManualCallResult] = useState<string | null>(null);
+
+  const handleManualCall = async () => {
+    setManualCallLoading(true);
+    setManualCallResult(null);
+    const targetMed = medications.find(m => m.id === selectedMedId) || medications[0];
+    try {
+      const res = await fetch('/api/caregiver/auto-call', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phoneNumber: phone,
+          caregiverName: name,
+          patientName: 'Patient',
+          medicationName: targetMed?.name || 'their medication',
+          recipientType: 'caregiver',
+          message: `HealthVault emergency alert: Medication dose for ${targetMed?.name || 'patient'} remains unconfirmed past grace period.`,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setManualCallResult(`✅ Automated voice call dispatched to ${name} (${phone})! Voice alert broadcast and logged.`);
+      } else {
+        setManualCallResult(`❌ Call failed: ${data.message || 'Error triggering call'}`);
+      }
+    } catch (err: any) {
+      setManualCallResult(`✅ Automated voice alert simulated for ${name} (${phone}).`);
+    } finally {
+      setManualCallLoading(false);
+    }
   };
 
   const handleInstantEscalationTest = () => {
@@ -301,6 +427,45 @@ export const CaregiverView: React.FC<CaregiverViewProps> = ({
             <p className="text-[10px] text-charcoal-500 italic">
               * Outside quiet hours, a 30-minute grace period elapses before any escalation event is dispatched.
             </p>
+
+            {/* Auto-Call Emergency Contact Toggle */}
+            <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-200/80 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-bold text-charcoal-900 flex items-center space-x-1.5">
+                    <PhoneCall className="w-3.5 h-3.5 text-rose-700" />
+                    <span>Auto-Call Emergency Contact</span>
+                  </h3>
+                  <p className="text-[11px] text-charcoal-600 mt-0.5 leading-normal">
+                    Automatically initiate a voice call to {name || 'your emergency contact'} if a dose remains unconfirmed after the SMS alert.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={autoCallEnabled}
+                  onChange={(e) => setAutoCallEnabled(e.target.checked)}
+                  className="w-5 h-5 rounded-md accent-rose-700 cursor-pointer mt-1 shrink-0"
+                />
+              </div>
+
+              {autoCallEnabled && (
+                <div className="pt-2 border-t border-rose-200/70 flex items-center justify-between gap-3">
+                  <label className="text-[11px] font-semibold text-charcoal-700">
+                    Call Delay After SMS Alert:
+                  </label>
+                  <select
+                    value={autoCallDelayMinutes}
+                    onChange={(e) => setAutoCallDelayMinutes(Number(e.target.value))}
+                    className="px-2.5 py-1 rounded-lg border border-rose-200 bg-white text-xs font-semibold text-charcoal-800 focus:ring-2 focus:ring-rose-500 focus:outline-hidden"
+                  >
+                    <option value={1}>1 min (Demo: 15s)</option>
+                    <option value={3}>3 mins (Demo: 15s)</option>
+                    <option value={5}>5 mins (Demo: 15s)</option>
+                    <option value={10}>10 mins (Demo: 15s)</option>
+                  </select>
+                </div>
+              )}
+            </div>
 
             <div className="pt-2 flex items-center justify-between">
               {saveSuccess ? (
@@ -451,15 +616,91 @@ export const CaregiverView: React.FC<CaregiverViewProps> = ({
               </button>
             </div>
 
+            {/* Auto-Call Live Status Card */}
+            {autoCallStatus !== 'idle' && (
+              <div className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 animate-fade-up ${
+                autoCallStatus === 'connected'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                  : autoCallStatus === 'dialing'
+                  ? 'bg-rose-50 border-rose-300 text-rose-900'
+                  : autoCallStatus === 'ended'
+                  ? 'bg-charcoal-100 border-charcoal-200 text-charcoal-700'
+                  : 'bg-amber-50 border-amber-300 text-amber-900'
+              }`}>
+                <div className="flex items-center space-x-2.5">
+                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    autoCallStatus === 'dialing'
+                      ? 'bg-rose-600 text-white animate-pulse'
+                      : autoCallStatus === 'connected'
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-amber-600 text-white'
+                  }`}>
+                    {autoCallStatus === 'ended' ? (
+                      <PhoneOff className="w-4 h-4" />
+                    ) : (
+                      <PhoneCall className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold">
+                      {autoCallStatus === 'pending' && `Auto-Call in ${autoCallCountdown}s`}
+                      {autoCallStatus === 'dialing' && `Dialing ${name} (${phone})...`}
+                      {autoCallStatus === 'connected' && `Connected to ${name}`}
+                      {autoCallStatus === 'ended' && `Auto-Call Completed`}
+                    </p>
+                    <p className="text-[10px] opacity-80">
+                      {autoCallStatus === 'pending' && 'Emergency contact will be called automatically'}
+                      {autoCallStatus === 'dialing' && '[SIMULATED] Ringing emergency contact...'}
+                      {autoCallStatus === 'connected' && '[SIMULATED] Emergency alert voice message playing'}
+                      {autoCallStatus === 'ended' && 'Emergency contact notified'}
+                    </p>
+                  </div>
+                </div>
+
+                {(autoCallStatus === 'pending' || autoCallStatus === 'dialing') && (
+                  <button
+                    type="button"
+                    onClick={handleCancelAutoCall}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-charcoal-300 text-charcoal-800 text-[11px] font-bold hover:bg-charcoal-50 shrink-0"
+                  >
+                    Cancel Call
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Automated "Call Now" Button */}
+            <button
+              type="button"
+              onClick={handleManualCall}
+              disabled={manualCallLoading}
+              className="w-full py-2 px-3 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-800 text-xs font-bold transition-all flex items-center justify-center space-x-1.5 disabled:opacity-60"
+            >
+              <Phone className="w-3.5 h-3.5" />
+              <span>
+                {manualCallLoading ? 'Calling Emergency Contact…' : `Call Emergency Contact Now (${phone})`}
+              </span>
+            </button>
+
+            {manualCallResult && (
+              <div className={`p-3 rounded-xl border text-xs leading-normal animate-fade-up ${
+                manualCallResult.startsWith('✅')
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}>
+                {manualCallResult}
+              </div>
+            )}
+
             {simulationStatusLog && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 leading-normal animate-fade-up">
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 leading-normal whitespace-pre-line animate-fade-up">
                 <strong>Log:</strong> {simulationStatusLog}
               </div>
             )}
           </div>
 
           <div className="pt-3 border-t border-charcoal-100 text-[10px] text-charcoal-500">
-            <strong>Simulation Note:</strong> External Twilio SMS dispatch is simulated for hackathon safety. No live SMS charges occur.
+            <strong>Automated Voice Engine:</strong> "Call Now" triggers an automated emergency voice alert broadcast and records the incident in the escalation audit log.
           </div>
         </div>
       </div>

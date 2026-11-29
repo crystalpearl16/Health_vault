@@ -10,11 +10,12 @@ import {
   Lock
 } from 'lucide-react';
 import { UserProfile, CaregiverConfig } from '../types';
+import { DemoProfileType } from '../db/demoData';
 
 interface OnboardingModalProps {
   isOpen: boolean;
   onComplete: (user: UserProfile, caregiver: CaregiverConfig) => Promise<void>;
-  onLoadDemo: () => Promise<void>;
+  onLoadDemo: (profileType?: DemoProfileType) => Promise<void>;
 }
 
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({
@@ -58,6 +59,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       escalationEnabled: escalationConsent,
       quietStart,
       quietEnd,
+      autoCallEnabled: false,
+      autoCallDelayMinutes: 5,
       consentGrantedAt: escalationConsent ? new Date().toISOString() : undefined,
     };
 
@@ -340,20 +343,36 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md mx-auto pt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-lg mx-auto pt-2">
                 <button
                   type="button"
                   onClick={async () => {
-                    await onLoadDemo();
+                    await onLoadDemo('green');
                   }}
                   className="p-4 rounded-2xl border-2 border-emerald-600 bg-emerald-50 hover:bg-emerald-100/80 text-left transition-all group"
                 >
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-bold text-emerald-900">Recommended Demo</span>
+                    <span className="text-xs font-bold text-emerald-900">Green Demo</span>
                     <Sparkles className="w-4 h-4 text-emerald-700 group-hover:scale-110 transition-transform" />
                   </div>
                   <p className="text-[11px] text-emerald-800">
-                    Load Ananya’s profile with 3 sample medications, stock alerts & 7 days of adherence data.
+                    Ananya · Takes meds on time, healthy stock & positive reviews.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onLoadDemo('red');
+                  }}
+                  className="p-4 rounded-2xl border-2 border-rose-500 bg-rose-50 hover:bg-rose-100/80 text-left transition-all group"
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-bold text-rose-900">Red Demo</span>
+                    <Sparkles className="w-4 h-4 text-rose-600 group-hover:scale-110 transition-transform" />
+                  </div>
+                  <p className="text-[11px] text-rose-800">
+                    Vikram · Regularly misses meds, low stock & critical reviews.
                   </p>
                 </button>
 
@@ -367,7 +386,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <ArrowRight className="w-4 h-4 text-charcoal-500" />
                   </div>
                   <p className="text-[11px] text-charcoal-500">
-                    Proceed with your entered profile and add medications manually from scratch.
+                    Proceed with your entered profile and add medications manually.
                   </p>
                 </button>
               </div>
@@ -385,15 +404,27 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               Back
             </button>
           ) : (
-            <button
-              onClick={async () => {
-                await onLoadDemo();
-              }}
-              className="text-xs font-semibold text-emerald-800 hover:underline flex items-center space-x-1"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-              <span>Skip directly to Ananya Demo</span>
-            </button>
+            <div className="flex items-center space-x-3">
+              <button
+                onClick={async () => {
+                  await onLoadDemo('green');
+                }}
+                className="text-xs font-semibold text-emerald-800 hover:underline flex items-center space-x-1"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Green Demo (On-Time)</span>
+              </button>
+              <span className="text-charcoal-300">|</span>
+              <button
+                onClick={async () => {
+                  await onLoadDemo('red');
+                }}
+                className="text-xs font-semibold text-rose-700 hover:underline flex items-center space-x-1"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-rose-600" />
+                <span>Red Demo (Missed Meds)</span>
+              </button>
+            </div>
           )}
 
           {step < 5 ? (

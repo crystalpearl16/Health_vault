@@ -8,10 +8,12 @@ import {
   AlertTriangle,
   Clock,
   ShieldCheck,
-  ChevronDown
+  ChevronDown,
+  PhoneCall
 } from 'lucide-react';
 import { UserProfile, Medication, DoseEvent } from '../types';
 import { computeStockAnalysis } from '../utils/stockEngine';
+import { DemoProfileType } from '../db/demoData';
 
 interface HeaderProps {
   user: UserProfile | null;
@@ -19,7 +21,8 @@ interface HeaderProps {
   doseEvents: DoseEvent[];
   onOpenMobileMenu: () => void;
   onOpenNfcModal: () => void;
-  onLoadDemoData: () => Promise<void>;
+  onOpenAutoCall: () => void;
+  onLoadDemoData: (profileType?: DemoProfileType) => Promise<void>;
   onResetData: () => Promise<void>;
   onNavigate: (tab: any) => void;
 }
@@ -29,14 +32,18 @@ export const Header: React.FC<HeaderProps> = ({
   medications,
   onOpenMobileMenu,
   onOpenNfcModal,
+  onOpenAutoCall,
   onLoadDemoData,
   onResetData,
   onNavigate
 }) => {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [showDemoMenu, setShowDemoMenu] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [isLoadingDemo, setIsLoadingDemo] = useState(false);
+
+  const isRedProfile = user?.demoProfileType === 'red';
 
   // Calculate live alerts
   const lowStockMeds = medications
@@ -52,9 +59,10 @@ export const Header: React.FC<HeaderProps> = ({
 
   const totalAlertCount = lowStockMeds.length;
 
-  const handleDemoClick = async () => {
+  const handleDemoClick = async (profileType: DemoProfileType = 'green') => {
+    setShowDemoMenu(false);
     setIsLoadingDemo(true);
-    await onLoadDemoData();
+    await onLoadDemoData(profileType);
     setIsLoadingDemo(false);
   };
 
@@ -90,6 +98,16 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right actions */}
       <div className="flex items-center space-x-2 sm:space-x-3">
+        {/* Call Now Auto-Call Demo Button */}
+        <button
+          onClick={onOpenAutoCall}
+          className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-rose-600 text-white hover:bg-rose-700 text-xs font-bold transition-all shadow-xs"
+          title="Trigger Auto-Call Reminder Demo"
+        >
+          <PhoneCall className="w-3.5 h-3.5 animate-pulse" />
+          <span>Call Now</span>
+        </button>
+
         {/* NFC Action Button */}
         <button
           onClick={onOpenNfcModal}
@@ -100,16 +118,59 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="hidden md:inline">NFC Dose Reader</span>
         </button>
 
-        {/* Quick Demo Switcher */}
-        <button
-          onClick={handleDemoClick}
-          disabled={isLoadingDemo}
-          className="hidden sm:flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-charcoal-50 text-charcoal-800 hover:bg-charcoal-100 border border-charcoal-200 text-xs font-medium transition-all"
-          title="Load sample profile Ananya with realistic 7-day adherence data"
-        >
-          <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-          <span>{isLoadingDemo ? 'Loading...' : 'Demo Data'}</span>
-        </button>
+        {/* Quick Demo Profile Switcher (Green vs Red) */}
+        <div className="relative hidden sm:block">
+          <button
+            onClick={() => setShowDemoMenu(!showDemoMenu)}
+            disabled={isLoadingDemo}
+            className={`flex items-center space-x-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${
+              isRedProfile
+                ? 'bg-rose-50 text-rose-800 hover:bg-rose-100 border-rose-200'
+                : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border-emerald-200'
+            }`}
+            title="Switch between Green (On-Time) and Red (Missed Meds) demo profiles"
+          >
+            <span className={`w-2 h-2 rounded-full ${isRedProfile ? 'bg-rose-600 animate-pulse' : 'bg-emerald-600'}`} />
+            <span>{isLoadingDemo ? 'Switching...' : isRedProfile ? 'Demo: Red' : 'Demo: Green'}</span>
+            <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+          </button>
+
+          {showDemoMenu && (
+            <div className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-xl border border-charcoal-100 p-2 z-50 space-y-1.5">
+              <div className="px-2.5 py-1.5 border-b border-charcoal-100">
+                <p className="text-[11px] font-bold text-charcoal-900 uppercase tracking-wider">Switch Demo Profile</p>
+              </div>
+              <button
+                onClick={() => handleDemoClick('green')}
+                className={`w-full text-left p-2.5 rounded-xl border transition-all flex items-start space-x-2.5 ${
+                  !isRedProfile
+                    ? 'bg-emerald-50 border-emerald-300'
+                    : 'bg-white border-transparent hover:bg-emerald-50/60'
+                }`}
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 mt-1 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold text-emerald-950">Green Profile · Ananya</p>
+                  <p className="text-[10px] text-emerald-700">Takes meds on time · Healthy stock · Positive reviews</p>
+                </div>
+              </button>
+              <button
+                onClick={() => handleDemoClick('red')}
+                className={`w-full text-left p-2.5 rounded-xl border transition-all flex items-start space-x-2.5 ${
+                  isRedProfile
+                    ? 'bg-rose-50 border-rose-300'
+                    : 'bg-white border-transparent hover:bg-rose-50/60'
+                }`}
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-600 mt-1 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold text-rose-950">Red Profile · Vikram</p>
+                  <p className="text-[10px] text-rose-700">Regularly misses meds · Alerts & critical reviews</p>
+                </div>
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* Notifications Dropdown */}
         <div className="relative">
@@ -174,15 +235,26 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="relative">
           <button
             onClick={() => setShowUserMenu(!showUserMenu)}
-            className="flex items-center space-x-2 p-1.5 sm:px-3 sm:py-2 rounded-xl hover:bg-charcoal-50 border border-charcoal-100 transition-all"
+            className={`flex items-center space-x-2 p-1.5 sm:px-3 sm:py-2 rounded-xl border transition-all ${
+              isRedProfile
+                ? 'bg-rose-50/60 hover:bg-rose-50 border-rose-200'
+                : 'hover:bg-charcoal-50 border-charcoal-100'
+            }`}
           >
             <img
               src={user?.profilePhoto || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80'}
               alt={user?.fullName || 'User'}
-              className="w-7 h-7 rounded-lg object-cover border border-emerald-300"
+              className={`w-7 h-7 rounded-lg object-cover border-2 ${
+                isRedProfile ? 'border-rose-500' : 'border-emerald-500'
+              }`}
             />
             <span className="hidden md:inline text-xs font-bold text-charcoal-900">
               {user?.fullName || 'Ananya S.'}
+            </span>
+            <span className={`hidden lg:inline text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+              isRedProfile ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
+            }`}>
+              {isRedProfile ? 'Red' : 'Green'}
             </span>
             <ChevronDown className="w-3.5 h-3.5 text-charcoal-400" />
           </button>
@@ -191,7 +263,9 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-charcoal-100 py-2 z-50">
               <div className="px-4 py-2 border-b border-charcoal-100">
                 <p className="text-xs font-bold text-charcoal-900">{user?.fullName || 'Ananya Sharma'}</p>
-                <p className="text-[11px] text-charcoal-500">wHACKiest 2026 Demo</p>
+                <p className={`text-[11px] font-semibold ${isRedProfile ? 'text-rose-700' : 'text-emerald-700'}`}>
+                  {isRedProfile ? '● Red Profile · Missed Meds' : '● Green Profile · On-Time'}
+                </p>
               </div>
               <button
                 onClick={() => {

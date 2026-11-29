@@ -87,6 +87,54 @@ export default {
         'ecg-draw': {
           '0%': { strokeDashoffset: '1000' },
           '100%': { strokeDashoffset: '0' }
+        },
+        'slide-in-right': {
+          '0%': { opacity: '0', transform: 'translateX(16px)' },
+          '100%': { opacity: '1', transform: 'translateX(0)' },
+        },
+        'count-up': {
+          '0%': { opacity: '0', transform: 'translateY(10px) scale(0.9)' },
+          '100%': { opacity: '1', transform: 'translateY(0) scale(1)' },
+        },
+        'bar-fill': {
+          '0%': { width: '0%' },
+          '100%': { width: 'var(--bar-width)' },
+        },
+        'ring-spin': {
+          '0%': { transform: 'rotate(0deg)' },
+          '100%': { transform: 'rotate(360deg)' },
+        },
+        'heartbeat': {
+          '0%, 100%': { transform: 'scale(1)' },
+          '14%': { transform: 'scale(1.15)' },
+          '28%': { transform: 'scale(1)' },
+          '42%': { transform: 'scale(1.08)' },
+          '56%': { transform: 'scale(1)' },
+        },
+        'blink': {
+          '0%, 100%': { opacity: '1' },
+          '50%': { opacity: '0.3' },
+        },
+        'wave': {
+          '0%': { transform: 'scaleY(0.3)' },
+          '50%': { transform: 'scaleY(1)' },
+          '100%': { transform: 'scaleY(0.3)' },
+        },
+        'ecg-sweep': {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(400%)' },
+        },
+        'orbit-slow': {
+          '0%': { transform: 'rotate(0deg)' },
+          '100%': { transform: 'rotate(360deg)' },
+        },
+        'orbit-reverse': {
+          '0%': { transform: 'rotate(360deg)' },
+          '100%': { transform: 'rotate(0deg)' },
+        },
+        'breathe': {
+          '0%, 100%': { transform: 'scale(1)', opacity: '0.55' },
+          '50%': { transform: 'scale(1.12)', opacity: '0.9' },
         }
       },
       animation: {
@@ -96,7 +144,17 @@ export default {
         'float-gentle': 'float-gentle 4s ease-in-out infinite',
         'fade-up': 'fade-up 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards',
         'scale-pop': 'scale-pop 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards',
-        'ecg-draw': 'ecg-draw 4s linear infinite'
+        'ecg-draw': 'ecg-draw 4s linear infinite',
+        'slide-in-right': 'slide-in-right 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+        'count-up': 'count-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+        'ring-spin': 'ring-spin 1.4s linear infinite',
+        'heartbeat': 'heartbeat 1.5s ease-in-out infinite',
+        'blink': 'blink 1.8s ease-in-out infinite',
+        'wave': 'wave 1.2s ease-in-out infinite',
+        'ecg-sweep': 'ecg-sweep 3.2s linear infinite',
+        'orbit-slow': 'orbit-slow 18s linear infinite',
+        'orbit-reverse': 'orbit-reverse 24s linear infinite',
+        'breathe': 'breathe 4s ease-in-out infinite',
       }
     },
   },

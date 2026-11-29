@@ -9,7 +9,6 @@ import {
   Lock,
   User,
   Star,
-  DollarSign,
   AlertCircle,
   Camera,
   Mic,
@@ -17,13 +16,14 @@ import {
   Sparkles,
   X
 } from 'lucide-react';
-import { Clinician, ConsultationBooking, RecordSharingConsent, Medication, DoseEvent, ExplainableInsight } from '../types';
+import { Clinician, ConsultationBooking, RecordSharingConsent, Medication, DoseEvent, ExplainableInsight, DailyIssueLog } from '../types';
 
 interface TeleconsultationViewProps {
   consultations: ConsultationBooking[];
   medications: Medication[];
   doseEvents: DoseEvent[];
   insights: ExplainableInsight[];
+  dailyIssues?: DailyIssueLog[];
   onBookConsultation: (
     booking: Omit<ConsultationBooking, 'id' | 'bookedAt'>,
     consent: Omit<RecordSharingConsent, 'id' | 'grantedAt'>
@@ -37,7 +37,6 @@ const DEMO_CLINICIANS: Clinician[] = [
     specialty: 'Internal Medicine & Preventative Care',
     avatarUrl: 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=150&auto=format&fit=crop&q=80',
     experienceYears: 14,
-    consultationFee: 75,
     modes: ['video', 'audio'],
     availableSlots: ['09:00 AM', '11:30 AM', '02:00 PM', '04:30 PM'],
     hospitalAffiliation: 'St. Jude Medical Institute',
@@ -48,7 +47,6 @@ const DEMO_CLINICIANS: Clinician[] = [
     specialty: 'Cardiology & Chronic Disease Care',
     avatarUrl: 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=150&auto=format&fit=crop&q=80',
     experienceYears: 18,
-    consultationFee: 110,
     modes: ['video'],
     availableSlots: ['10:00 AM', '01:00 PM', '03:30 PM'],
     hospitalAffiliation: 'Metro Heart & Vascular Center',
@@ -59,7 +57,6 @@ const DEMO_CLINICIANS: Clinician[] = [
     specialty: 'Clinical Pharmacotherapy & Polypharmacy',
     avatarUrl: 'https://images.unsplash.com/photo-1594824813515-7798365444a1?w=150&auto=format&fit=crop&q=80',
     experienceYears: 11,
-    consultationFee: 65,
     modes: ['video', 'audio'],
     availableSlots: ['11:00 AM', '02:30 PM', '05:00 PM'],
     hospitalAffiliation: 'University Health Sciences',
@@ -70,7 +67,6 @@ const DEMO_CLINICIANS: Clinician[] = [
     specialty: 'Endocrinology & Metabolic Health',
     avatarUrl: 'https://images.unsplash.com/photo-1537368910025-700350fe46c7?w=150&auto=format&fit=crop&q=80',
     experienceYears: 16,
-    consultationFee: 95,
     modes: ['video'],
     availableSlots: ['09:30 AM', '12:00 PM', '03:00 PM'],
     hospitalAffiliation: 'Endocrine & Diabetes Care Center',
@@ -82,6 +78,7 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
   medications,
   doseEvents,
   insights,
+  dailyIssues = [],
   onBookConsultation,
 }) => {
   const [selectedClinician, setSelectedClinician] = useState<Clinician | null>(null);
@@ -250,7 +247,7 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
 
                 <div className="p-3 rounded-xl bg-charcoal-50 text-xs flex items-center justify-between text-charcoal-700">
                   <span>Consultation Fee:</span>
-                  <span className="font-bold text-charcoal-900">${clinician.consultationFee} USD</span>
+                  <span className="font-semibold text-charcoal-600 italic">To be confirmed</span>
                 </div>
 
                 <div>
@@ -317,7 +314,7 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
                     <div>
                       <h4 className="text-xs font-bold text-charcoal-900">{selectedClinician.name}</h4>
                       <p className="text-[11px] text-charcoal-600">{selectedClinician.specialty}</p>
-                      <p className="text-[10px] text-charcoal-500 font-semibold">${selectedClinician.consultationFee} USD</p>
+                      <p className="text-[10px] text-charcoal-500 font-semibold italic">Consultation Fee: To be confirmed</p>
                     </div>
                   </div>
 
@@ -575,6 +572,21 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
                     <p className="text-[11px] text-charcoal-300">
                       7-day consistency: <strong className="text-white">88%</strong> ({doseEvents.length} logged dose events).
                     </p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-charcoal-800/80 border border-charcoal-700 space-y-1.5">
+                    <span className="text-[11px] font-bold text-amber-400">Patient Daily Issue Journal:</span>
+                    {dailyIssues.filter(i => !i.discussedWithDoctor).length === 0 ? (
+                      <p className="text-[11px] text-charcoal-400">No pending daily issues reported.</p>
+                    ) : (
+                      dailyIssues
+                        .filter(i => !i.discussedWithDoctor)
+                        .map(issue => (
+                          <p key={issue.id} className="text-[11px] text-charcoal-200">
+                            • <strong>{issue.symptom}</strong> ({issue.severity}){issue.notes ? ` — ${issue.notes}` : ''}
+                          </p>
+                        ))
+                    )}
                   </div>
 
                   <div className="p-3 rounded-xl bg-charcoal-800/80 border border-charcoal-700 space-y-1">

@@ -10,7 +10,8 @@ import {
   ArrowRight,
   ChevronRight,
   Sparkles,
-  Info
+  Info,
+  Watch
 } from 'lucide-react';
 import { Medication, DoseEvent, UserProfile, CaregiverConfig } from '../types';
 import { computeStockAnalysis } from '../utils/stockEngine';
@@ -18,6 +19,7 @@ import { computeAdherenceAndInsights } from '../utils/insightsEngine';
 import { NavItemKey } from '../components/Sidebar';
 import { VitalityGraphic } from '../components/VitalityGraphic';
 import { RotatingLogo } from '../components/RotatingLogo';
+import { AnimatedCounter } from '../components/AnimatedCounter';
 import { fireDoseConfetti } from '../utils/confetti';
 
 interface OverviewViewProps {
@@ -107,15 +109,32 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center relative z-10">
           {/* Left Text */}
           <div className="lg:col-span-7 space-y-3">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-800/60 text-emerald-200 text-xs font-semibold border border-emerald-700/50 backdrop-blur-xs">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse-glow" />
-              <span>Track T-3: Know Thyself</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-800/60 text-emerald-200 text-xs font-semibold border border-emerald-700/50 backdrop-blur-xs">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse-glow" />
+                <span>Track T-3: Know Thyself</span>
+              </div>
+              {user?.demoProfileType && (
+                <div className={`inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
+                  user.demoProfileType === 'red'
+                    ? 'bg-rose-500/20 text-rose-200 border-rose-400/50'
+                    : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
+                }`}>
+                  <span className={`w-2 h-2 rounded-full ${user.demoProfileType === 'red' ? 'bg-rose-400 animate-pulse' : 'bg-emerald-400'}`} />
+                  <span>
+                    {user.demoProfileType === 'red'
+                      ? `Red Profile · ${adherence.overallConsistencyPercentage}% Adherence`
+                      : `Green Profile · ${adherence.overallConsistencyPercentage}% On-Time`}
+                  </span>
+                </div>
+              )}
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {greeting}, {userName}
-            </h1>
-            {/* Subtle rotating logo as motion graphic */}
-            <RotatingLogo className="mt-2 mx-auto" />
+            <div className="flex items-center space-x-3">
+              <RotatingLogo className="w-9 h-9 shrink-0" />
+              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                {greeting}, {userName}
+              </h1>
+            </div>
             <p className="text-emerald-100/90 text-xs sm:text-sm font-normal leading-relaxed max-w-xl">
               Your personal medication routine and inventory forecast are synchronized in local storage.
             </p>
@@ -165,7 +184,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
           <div className="text-2xl font-extrabold text-charcoal-900">
-            {todayConfirmedCount} / {todayTotalCount}
+            <AnimatedCounter value={todayConfirmedCount} /> / <AnimatedCounter value={todayTotalCount} />
           </div>
           <p className="text-xs text-charcoal-500 mt-1">
             {todayConfirmedCount === todayTotalCount && todayTotalCount > 0
@@ -186,7 +205,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
           <div className="text-2xl font-extrabold text-charcoal-900">
-            {adherence.totalConfirmed}
+            <AnimatedCounter value={adherence.totalConfirmed} />
           </div>
           <p className="text-xs text-charcoal-500 mt-1">
             Across 7-day rolling window
@@ -206,7 +225,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
           <div className="text-2xl font-extrabold text-charcoal-900 flex items-center space-x-2">
-            <span>{medications.length}</span>
+            <span><AnimatedCounter value={medications.length} /></span>
             <span className="text-xs font-normal text-charcoal-500">meds tracked</span>
           </div>
           <p className={`text-xs mt-1 font-medium ${lowStockCount > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
@@ -228,13 +247,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
           <div className="text-2xl font-extrabold text-emerald-800">
-            {adherence.overallConsistencyPercentage}%
+            <AnimatedCounter value={adherence.overallConsistencyPercentage} suffix="%" />
           </div>
-          <div className="w-full bg-charcoal-100 h-1.5 rounded-full mt-2 overflow-hidden">
+          <div className="w-full bg-charcoal-100 h-1.5 rounded-full mt-2 overflow-hidden relative">
             <div
-              className="bg-emerald-700 h-full rounded-full transition-all duration-700 ease-out"
+              className="h-full bg-emerald-600 rounded-full transition-all duration-700 relative overflow-hidden"
               style={{ width: `${adherence.overallConsistencyPercentage}%` }}
-            />
+            >
+              <div className="absolute inset-0 shimmer-active" />
+            </div>
           </div>
         </div>
       </div>
@@ -351,6 +372,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <span>Check Stock</span>
               </button>
               <button
+                onClick={() => onNavigate('trackers')}
+                className="px-3 py-1.5 rounded-xl bg-charcoal-100 hover:bg-charcoal-200 text-charcoal-800 text-xs font-semibold flex items-center space-x-1 transition-colors"
+              >
+                <Watch className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Health Trackers</span>
+              </button>
+              <button
                 onClick={() => onNavigate('teleconsultation')}
                 className="px-3 py-1.5 rounded-xl bg-charcoal-100 hover:bg-charcoal-200 text-charcoal-800 text-xs font-semibold flex items-center space-x-1 transition-colors"
               >
@@ -442,19 +470,42 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   More medication confirmation logs are required to generate deterministic routine observations.
                 </p>
               ) : (
-                featuredInsights.map(insight => (
-                  <div
-                    key={insight.id}
-                    className="p-3.5 rounded-xl bg-background border border-charcoal-100 space-y-1.5 hover:border-emerald-200 transition-colors"
-                  >
-                    <p className="text-xs font-bold text-charcoal-900">{insight.title}</p>
-                    <p className="text-xs text-charcoal-700 leading-normal">{insight.observation}</p>
-                    <div className="pt-1 text-[10px] text-charcoal-500 font-medium border-t border-charcoal-100 flex items-start space-x-1">
-                      <Info className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
-                      <span>{insight.explanation}</span>
+                featuredInsights.map(insight => {
+                  const isCritical = insight.severity === 'critical';
+                  const isSuccess = insight.severity === 'success';
+                  return (
+                    <div
+                      key={insight.id}
+                      className={`p-3.5 rounded-xl border space-y-1.5 transition-colors ${
+                        isCritical
+                          ? 'bg-rose-50/70 border-rose-200 hover:border-rose-300'
+                          : isSuccess
+                          ? 'bg-emerald-50/60 border-emerald-200 hover:border-emerald-300'
+                          : 'bg-background border-charcoal-100 hover:border-emerald-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className={`text-xs font-bold ${isCritical ? 'text-rose-950' : 'text-charcoal-900'}`}>
+                          {insight.title}
+                        </p>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
+                          isCritical
+                            ? 'bg-rose-100 text-rose-800'
+                            : isSuccess
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-charcoal-100 text-charcoal-700'
+                        }`}>
+                          {insight.severity}
+                        </span>
+                      </div>
+                      <p className="text-xs text-charcoal-700 leading-normal">{insight.observation}</p>
+                      <div className="pt-1 text-[10px] text-charcoal-500 font-medium border-t border-charcoal-100 flex items-start space-x-1">
+                        <Info className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isCritical ? 'text-rose-600' : 'text-emerald-700'}`} />
+                        <span>{insight.explanation}</span>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
 

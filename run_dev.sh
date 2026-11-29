@@ -21,6 +21,6 @@ sleep 3
 echo ""
 echo "=== Port check ==="
 lsof -iTCP:8000 -sTCP:LISTEN -P 2>/dev/null | tail -1
-lsof -iTCP:5173 -sTCP:LISTEN -P 2>/dev/null | tail -1
+lsof -iTCP:3000 -sTCP:LISTEN -P 2>/dev/null | tail -1
 echo ""
-echo "Open → http://localhost:5173"
+echo "Open → http://localhost:3000"

@@ -89,7 +89,7 @@ Unlike conventional medication reminder apps that treat medication intake as a s
   - "Confirm Dose to Cancel Escalation" button.
   - "Instant Escalation Check" button.
   - Quiet hours evaluation (e.g. 22:00 to 07:00).
-  - Clear labeling: `[SIMULATED] Twilio SMS dispatch`.
+  - Clear labeling: `[SIMULATED] Twilio SMS dispatch`. (Telecom pricing in INR — rates yet to confirm.)
 
 ### Module 4 — Personal Health Routine Intelligence
 - **Prominent Clinical Disclaimer:** *"Personal routine insights — not a medical diagnosis."* (Zero autonomous prescriptions or medical advice).
@@ -149,7 +149,7 @@ To facilitate effortless live judging and demonstration, HealthVault comes equip
 | **Predictive Stock Engine** | **LIVE / WORKING** | Mathematical depletion formula, 3-day refill warnings, PRN uncertainty notices, and dynamic updates. |
 | **Health Routine Insights** | **LIVE / WORKING** | Deterministic calculations and explainable observations with recorded evidence. Non-medical disclaimer. |
 | **Caregiver Escalation Logic** | **LIVE / WORKING** | Grace period countdown, quiet hours check, consent validation, and audit log. |
-| **Twilio SMS Gateway** | **SIMULATED** | Simulated webhook and UI status feed (`[SIMULATION]`). No live SMS charges occur during the demo. |
+| **Twilio SMS Gateway** | **SIMULATED** | Simulated webhook and UI status feed (`[SIMULATION]`). Pricing in INR — exact telecom charges yet to confirm. |
 | **Teleconsultation Video Stream** | **SIMULATED** | Simulated doctor consultation room with self-view and consent-gated record viewer. |
 | **Web Crypto AES-GCM Export** | **LIVE / WORKING** | Real Web Crypto API AES-GCM-256 PBKDF2 encryption/decryption of `.vault` backups. |
 | **Data Export (JSON, CSV, HTML)** | **LIVE / WORKING** | Client-side file generation and instant download. |

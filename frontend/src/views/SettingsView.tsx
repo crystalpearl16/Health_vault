@@ -9,16 +9,18 @@ import {
   Server,
   Radio,
   Lock,
-  Database
+  Database,
+  Phone
 } from 'lucide-react';
 import { UserProfile } from '../types';
+import { DemoProfileType } from '../db/demoData';
 import { isWebCryptoAvailable } from '../utils/crypto';
 import { isWebNfcSupported } from '../utils/nfc';
 
 interface SettingsViewProps {
   user: UserProfile | null;
   onUpdateProfile: (user: UserProfile) => Promise<void>;
-  onLoadDemoData: () => Promise<void>;
+  onLoadDemoData: (profileType?: DemoProfileType) => Promise<void>;
   onResetData: () => Promise<void>;
 }
 
@@ -111,12 +113,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <label className="block text-xs font-semibold text-charcoal-700 mb-1">
                   Emergency Contact
                 </label>
-                <input
-                  type="text"
-                  value={emergencyContact}
-                  onChange={(e) => setEmergencyContact(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-charcoal-200 text-xs focus:ring-2 focus:ring-emerald-600 focus:outline-hidden"
-                />
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="text"
+                    value={emergencyContact}
+                    onChange={(e) => setEmergencyContact(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-charcoal-200 text-xs focus:ring-2 focus:ring-emerald-600 focus:outline-hidden"
+                  />
+                  {emergencyContact.replace(/[^+\d]/g, '') && (
+                    <a
+                      href={`tel:${emergencyContact.replace(/[^+\d]/g, '')}`}
+                      title="Call Emergency Contact"
+                      className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 shrink-0 transition-colors"
+                    >
+                      <Phone className="w-4 h-4" />
+                    </a>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -159,17 +172,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <h2 className="text-sm font-bold text-charcoal-900">wHACKiest 2026 Demo Data Controls</h2>
             </div>
             <p className="text-xs text-charcoal-600 leading-normal">
-              Effortlessly switch between the judge walkthrough sample (Ananya) or reset database for a clean start.
+              Switch between the <strong>Green Profile</strong> (takes meds on time) and <strong>Red Profile</strong> (regularly misses meds) with matching reviews & stock alerts.
             </p>
 
-            <div className="grid grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
               <button
-                onClick={onLoadDemoData}
+                onClick={() => onLoadDemoData('green')}
                 className="p-3.5 rounded-xl border-2 border-emerald-600 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold flex flex-col items-center justify-center space-y-1 transition-all"
               >
                 <Sparkles className="w-4 h-4 text-emerald-700" />
-                <span>Load Ananya Profile</span>
-                <span className="text-[10px] text-emerald-700 font-normal">3 meds + 7-day adherence</span>
+                <span>Green Profile · Ananya</span>
+                <span className="text-[10px] text-emerald-700 font-normal">On-time meds · Green reviews</span>
+              </button>
+
+              <button
+                onClick={() => onLoadDemoData('red')}
+                className="p-3.5 rounded-xl border-2 border-rose-500 bg-rose-50 hover:bg-rose-100 text-rose-900 text-xs font-bold flex flex-col items-center justify-center space-y-1 transition-all"
+              >
+                <Sparkles className="w-4 h-4 text-rose-600" />
+                <span>Red Profile · Vikram</span>
+                <span className="text-[10px] text-rose-700 font-normal">Missed meds · Red reviews</span>
               </button>
 
               <button
@@ -178,11 +200,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onResetData();
                   }
                 }}
-                className="p-3.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold flex flex-col items-center justify-center space-y-1 transition-all"
+                className="p-3.5 rounded-xl border border-charcoal-200 bg-charcoal-50 hover:bg-charcoal-100 text-charcoal-800 text-xs font-bold flex flex-col items-center justify-center space-y-1 transition-all"
               >
-                <RotateCcw className="w-4 h-4 text-rose-600" />
+                <RotateCcw className="w-4 h-4 text-charcoal-600" />
                 <span>Reset Database</span>
-                <span className="text-[10px] text-rose-600 font-normal">Clear all records</span>
+                <span className="text-[10px] text-charcoal-500 font-normal">Clear all records</span>
               </button>
             </div>
           </div>

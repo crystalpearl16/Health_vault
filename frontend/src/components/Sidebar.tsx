@@ -9,6 +9,8 @@ import {
   Video,
   ShieldCheck,
   Settings,
+  Bot,
+  Watch,
   X
 } from 'lucide-react';
 import { RotatingLogo } from '../components/RotatingLogo';
@@ -19,6 +21,8 @@ export type NavItemKey =
   | 'schedule'
   | 'stock'
   | 'insights'
+  | 'trackers'
+  | 'chatbot'
   | 'caregiver'
   | 'teleconsultation'
   | 'data_ownership'
@@ -37,6 +41,8 @@ export const NAV_ITEMS: { key: NavItemKey; label: string; icon: React.FC<{ class
   { key: 'schedule', label: 'Medication Schedule', icon: CalendarClock },
   { key: 'stock', label: 'Stock Monitor', icon: Package },
   { key: 'insights', label: 'Health Insights', icon: LineChart },
+  { key: 'trackers', label: 'Health Trackers', icon: Watch },
+  { key: 'chatbot', label: 'Symptom Chatbot', icon: Bot },
   { key: 'caregiver', label: 'Caregiver', icon: HeartHandshake },
   { key: 'teleconsultation', label: 'Teleconsultation', icon: Video },
   { key: 'data_ownership', label: 'Data Ownership', icon: ShieldCheck },
@@ -95,8 +101,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Navigation list */}
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
+        <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto">
+          {NAV_ITEMS.map((item, idx) => {
             const Icon = item.icon;
             const isActive = activeTab === item.key;
             return (
@@ -106,15 +112,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onTabChange(item.key);
                   onCloseMobile();
                 }}
-                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium nav-item-transition relative group ${
                   isActive
                     ? 'bg-emerald-800 text-white shadow-sm'
-                    : 'text-charcoal-700 hover:bg-charcoal-50 hover:text-charcoal-900'
+                    : 'text-charcoal-600 hover:bg-emerald-50 hover:text-emerald-900'
                 }`}
+                style={{ animationDelay: `${idx * 0.04}s` }}
               >
+                {/* Active left indicator */}
+                {isActive && (
+                  <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-5 bg-emerald-300 rounded-r-full" />
+                )}
                 <Icon
-                  className={`w-4 h-4 transition-colors ${
-                    isActive ? 'text-emerald-200' : 'text-charcoal-500'
+                  className={`w-4 h-4 shrink-0 nav-item-transition ${
+                    isActive ? 'text-emerald-200' : 'text-charcoal-400 group-hover:text-emerald-700'
                   }`}
                 />
                 <span className="truncate">{item.label}</span>

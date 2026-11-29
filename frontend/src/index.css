@@ -6,26 +6,28 @@
   body {
     background-color: #FAF9F6;
     color: #181A1B;
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     /* Subtle minimalist dot grid */
     background-image: radial-gradient(#E5E7EB 0.75px, transparent 0.75px);
     background-size: 24px 24px;
     background-position: -12px -12px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 }
 
 @layer utilities {
   /* Minimalist glassmorphism */
   .glass-card {
-    background: rgba(255, 255, 255, 0.88);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: rgba(255, 255, 255, 0.90);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
   }
 
   .glass-header {
-    background: rgba(250, 249, 246, 0.85);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background: rgba(250, 249, 246, 0.88);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
   }
 
   .shimmer-active {
@@ -33,12 +35,63 @@
     background-size: 200% 100%;
     animation: shimmer-slide 2.5s infinite;
   }
+
+  /* Live data pulse dot */
+  .live-dot::before {
+    content: '';
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #10B981;
+    margin-right: 5px;
+    animation: blink 1.8s ease-in-out infinite;
+    vertical-align: middle;
+  }
+
+  /* Staggered fade-up for cards */
+  .stagger-1 { animation-delay: 0.05s; }
+  .stagger-2 { animation-delay: 0.10s; }
+  .stagger-3 { animation-delay: 0.15s; }
+  .stagger-4 { animation-delay: 0.20s; }
+  .stagger-5 { animation-delay: 0.25s; }
+  .stagger-6 { animation-delay: 0.30s; }
+
+  /* Smooth card hover lift */
+  .card-hover {
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.15s ease;
+  }
+  .card-hover:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px -4px rgba(6, 95, 70, 0.10);
+    border-color: #A7F3D0;
+  }
+
+  /* Number stat emphasis */
+  .stat-number {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+
+  /* Waveform bars animation */
+  .wave-bar {
+    display: inline-block;
+    width: 3px;
+    border-radius: 2px;
+    background: #059669;
+    animation: wave 1.2s ease-in-out infinite;
+    transform-origin: bottom;
+  }
+  .wave-bar:nth-child(2) { animation-delay: 0.15s; height: 10px; }
+  .wave-bar:nth-child(3) { animation-delay: 0.3s; height: 16px; }
+  .wave-bar:nth-child(4) { animation-delay: 0.45s; height: 10px; }
+  .wave-bar:nth-child(5) { animation-delay: 0.6s; height: 7px; }
 }
 
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -52,4 +105,24 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: #ADB5BD;
+}
+
+/* Recharts tooltip override */
+.recharts-tooltip-wrapper {
+  outline: none !important;
+}
+.recharts-default-tooltip {
+  border-radius: 10px !important;
+  box-shadow: 0 4px 16px -2px rgba(0,0,0,0.10) !important;
+  border: 1px solid #E9ECEF !important;
+}
+
+/* Smooth sidebar nav transitions */
+.nav-item-transition {
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+/* Animate-fade-up utility */
+.animate-fade-up {
+  animation: fade-up 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }

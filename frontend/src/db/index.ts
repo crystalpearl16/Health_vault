@@ -7,7 +7,8 @@ import {
   EscalationEvent,
   ConsultationBooking,
   RecordSharingConsent,
-  StockAdjustment
+  StockAdjustment,
+  DailyIssueLog
 } from '../types';
 
 export class HealthVaultDB extends Dexie {
@@ -19,6 +20,7 @@ export class HealthVaultDB extends Dexie {
   consultations!: Table<ConsultationBooking, string>;
   recordSharingConsents!: Table<RecordSharingConsent, string>;
   stockAdjustments!: Table<StockAdjustment, string>;
+  dailyIssues!: Table<DailyIssueLog, string>;
 
   constructor() {
     super('HealthVaultDB');
@@ -31,6 +33,9 @@ export class HealthVaultDB extends Dexie {
       consultations: 'id, clinicianId, date, status',
       recordSharingConsents: 'id, recipientName, grantedAt',
       stockAdjustments: 'id, medicationId, timestamp'
+    });
+    this.version(2).stores({
+      dailyIssues: 'id, symptom, severity, loggedAt'
     });
   }
 }

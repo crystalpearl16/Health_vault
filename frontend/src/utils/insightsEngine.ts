@@ -175,7 +175,18 @@ export function computeAdherenceAndInsights(
   // Insight 3: Stock warnings from stockEngine
   medications.forEach(med => {
     const analysis = computeStockAnalysis(med);
-    if (analysis.status === 'low') {
+    if (analysis.status === 'depleted') {
+      insights.push({
+        id: `insight-stock-depleted-${med.id}`,
+        title: `Depleted Stock: ${med.name}`,
+        observation: `${med.name} has 0 units remaining in your local inventory. Immediate refill is required to prevent missed doses.`,
+        explanation: `Current stock is 0 units with expected daily consumption of ${med.expectedDailyConsumption} unit(s)/day.`,
+        category: 'stock',
+        severity: 'critical',
+        evidenceData: { currentStock: med.currentStock, daysRemaining: 0 },
+        generatedAt: new Date().toISOString()
+      });
+    } else if (analysis.status === 'low') {
       insights.push({
         id: `insight-stock-low-${med.id}`,
         title: `Low Stock Alert: ${med.name}`,
@@ -200,16 +211,40 @@ export function computeAdherenceAndInsights(
     }
   });
 
-  // Insight 4: High overall adherence affirmation
+  // Insight 4: Overall adherence review (Green vs Red)
   if (overallConsistencyPercentage >= 85 && totalScheduled >= 5) {
     insights.push({
       id: 'insight-high-adherence',
-      title: 'Strong Overall Routine Consistency',
-      observation: `You achieved an overall confirmation consistency of ${overallConsistencyPercentage}% across all scheduled slots this week.`,
-      explanation: `Calculated from ${totalConfirmed} confirmed events out of ${totalScheduled} total scheduled events in local storage.`,
+      title: 'On-Time Routine Review — Optimal Consistency',
+      observation: `You achieved an overall confirmation consistency of ${overallConsistencyPercentage}% across all scheduled slots this week with ${totalDelayed === 0 ? 'zero' : totalDelayed} delayed confirmations.`,
+      explanation: `Calculated from ${totalConfirmed} confirmed events out of ${totalScheduled} total scheduled events in local storage. All daily time windows are well-aligned.`,
       category: 'adherence',
       severity: 'success',
       evidenceData: { overallConsistencyPercentage, totalConfirmed, totalScheduled },
+      generatedAt: new Date().toISOString()
+    });
+  } else if (overallConsistencyPercentage < 65 && totalScheduled >= 5) {
+    insights.push({
+      id: 'insight-critical-adherence-drop',
+      title: 'Critical Review — Frequent Unconfirmed Doses',
+      observation: `Only ${overallConsistencyPercentage}% of scheduled doses were confirmed (${totalUnconfirmed} unconfirmed out of ${totalScheduled} slots). Caregiver escalation and schedule adjustment are strongly advised.`,
+      explanation: `Derived from ${totalUnconfirmed} unconfirmed events and ${totalDelayed} delayed logs over the past 7 days. Repeated missed windows correlate with elevated symptom logs.`,
+      category: 'adherence',
+      severity: 'critical',
+      evidenceData: { overallConsistencyPercentage, totalUnconfirmed, totalScheduled, totalDelayed },
+      generatedAt: new Date().toISOString()
+    });
+  }
+
+  if (totalDelayed >= 3 && overallConsistencyPercentage < 75) {
+    insights.push({
+      id: 'insight-widespread-delays',
+      title: 'Delayed Confirmation Pattern Across Schedule',
+      observation: `${totalDelayed} confirmed doses were logged more than 45 minutes past their scheduled time this week.`,
+      explanation: `Comparing scheduled timestamps vs. confirmation logs shows a consistent lag. Consider shifting reminder alerts earlier or enabling NFC bedside tags.`,
+      category: 'routine',
+      severity: 'warning',
+      evidenceData: { totalDelayed },
       generatedAt: new Date().toISOString()
     });
   }

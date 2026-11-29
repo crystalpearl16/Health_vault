@@ -14,6 +14,7 @@ export interface UserProfile {
   profilePhoto?: string;
   createdAt: string;
   onboarded: boolean;
+  demoProfileType?: 'green' | 'red';
 }
 
 export interface Medication {
@@ -53,6 +54,8 @@ export interface CaregiverConfig {
   quietEnd: string;   // "07:00"
   consentGrantedAt?: string;
   consentRevokedAt?: string;
+  autoCallEnabled: boolean;         // auto-dial emergency contact after escalation
+  autoCallDelayMinutes: number;     // minutes after escalation before auto-call fires
 }
 
 export interface EscalationEvent {
@@ -73,7 +76,7 @@ export interface Clinician {
   specialty: string;
   avatarUrl: string;
   experienceYears: number;
-  consultationFee: number;
+  consultationFee?: string;
   modes: ('video' | 'audio')[];
   availableSlots: string[]; // ["10:00 AM", "02:30 PM", "04:00 PM"]
   hospitalAffiliation: string;
@@ -121,7 +124,68 @@ export interface ExplainableInsight {
   observation: string;
   explanation: string;
   category: 'routine' | 'stock' | 'adherence';
-  severity: 'info' | 'warning' | 'success';
+  severity: 'info' | 'warning' | 'success' | 'critical';
   evidenceData: Record<string, any>;
   generatedAt: string;
+}
+
+export interface DailyIssueLog {
+  id: string;
+  symptom: string;
+  severity: 'mild' | 'moderate' | 'severe';
+  notes?: string;
+  reportedVia: 'chatbot' | 'quick_log' | 'voice_call' | 'ai_symptom_assistant';
+  loggedAt: string;
+  discussedWithDoctor?: boolean;
+  aiGenerated?: boolean;
+  sourceCitations?: string[];
+  consentGivenToSave?: boolean;
+}
+
+export type TrackerBrand =
+  | 'apple_health'
+  | 'google_health_connect'
+  | 'fitbit'
+  | 'whoop'
+  | 'oura'
+  | 'garmin';
+
+export interface HealthTrackerConnection {
+  id: TrackerBrand;
+  name: string;
+  subtitle: string;
+  connected: boolean;
+  lastSyncedAt?: string;
+  badgeBg: string;
+  badgeText: string;
+  metricsProvided: string[];
+  batteryLevel?: number;
+}
+
+export interface BiometricTelemetry {
+  restingHeartRate: number; // bpm
+  heartRateVariability: number; // ms (HRV)
+  bloodOxygen: number; // % (SpO2)
+  sleepTotalMinutes: number; // e.g. 468 min (7h 48m)
+  sleepDeepMinutes: number; // e.g. 102 min
+  sleepRemMinutes: number; // e.g. 114 min
+  sleepScore: number; // 0-100
+  dailySteps: number;
+  activeCalories: number;
+  bloodGlucoseMgDl?: number; // CGM
+  dayStrain?: number; // 0-21 (Whoop)
+  recoveryPercentage?: number; // 0-100
+  lastUpdated: string;
+}
+
+export interface TrackerRecommendation {
+  id: string;
+  title: string;
+  category: 'sleep_synergy' | 'glucose_management' | 'strain_hydration' | 'circadian_alignment';
+  observation: string;
+  actionableRecommendation: string;
+  correlatedTracker: string;
+  correlatedMedication: string;
+  impactLevel: 'High Impact' | 'Medium Impact' | 'Optimal Rhythm';
+  severity: 'optimal' | 'insight' | 'warning';
 }

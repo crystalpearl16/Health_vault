@@ -24,5 +24,5 @@ trap "kill $BACKEND_PID 2>/dev/null || true" EXIT
 
 # Start frontend
 cd "$PROJECT_DIR/frontend"
-echo "[2/2] Launching Vite Frontend on http://localhost:5173..."
+echo "[2/2] Launching Vite Frontend on http://localhost:3000..."
 npm run dev -- --host

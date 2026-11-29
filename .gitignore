@@ -10,6 +10,16 @@ __pycache__/
 *$py.class
 *.sqlite3
 *.db
+*.parquet
+*.bin
+.pytest_cache/
+
+# Local Vector Databases & Uploaded Raw Documents
+backend/chroma_db/
+chroma_db/
+backend/uploaded_docs/
+uploaded_docs/
+test_chroma/
 
 # Frontend build & distribution
 dist/
@@ -20,8 +30,12 @@ dist-ssr/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.cert
 
 # Logs
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

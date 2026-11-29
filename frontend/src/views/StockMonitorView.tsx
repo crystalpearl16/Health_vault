@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Medication, StockAdjustment } from '../types';
 import { computeStockAnalysis, MedicationStockInsight } from '../utils/stockEngine';
+import { AnimatedCounter } from '../components/AnimatedCounter';
 
 interface StockMonitorViewProps {
   medications: Medication[];
@@ -68,22 +69,22 @@ export const StockMonitorView: React.FC<StockMonitorViewProps> = ({
 
       {/* High-level status cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl bg-surface border border-charcoal-100 shadow-xs">
+        <div className="p-4 rounded-2xl bg-surface border border-charcoal-100 shadow-xs card-hover animate-fade-up stagger-1" style={{ animationFillMode: 'both' }}>
           <span className="text-[11px] font-semibold text-charcoal-500 uppercase tracking-wider block">
             Healthy Stock
           </span>
           <div className="text-2xl font-extrabold text-emerald-800 mt-1">
-            {healthyList.length}
+            <AnimatedCounter value={healthyList.length} />
           </div>
           <p className="text-[11px] text-charcoal-500 mt-0.5">&gt; 7 days supply</p>
         </div>
 
-        <div className="p-4 rounded-2xl bg-surface border border-amber-200/60 shadow-xs">
+        <div className="p-4 rounded-2xl bg-surface border border-amber-200/60 shadow-xs card-hover animate-fade-up stagger-2" style={{ animationFillMode: 'both' }}>
           <span className="text-[11px] font-semibold text-amber-700 uppercase tracking-wider block">
             Refill Soon
           </span>
           <div className="text-2xl font-extrabold text-amber-800 mt-1">
-            {refillSoonList.length}
+            <AnimatedCounter value={refillSoonList.length} />
           </div>
           <p className="text-[11px] text-amber-700 mt-0.5">4 – 7 days remaining</p>
         </div>
