@@ -7,10 +7,12 @@ import {
   ShieldCheck,
   RotateCcw,
   Pill,
-  Sparkles
+  Sparkles,
+  Link2,
+  PenTool
 } from 'lucide-react';
 import { Medication, DoseEvent } from '../types';
-import { isWebNfcSupported } from '../utils/nfc';
+import { isWebNfcSupported, writeNfcTagUuid } from '../utils/nfc';
 import { NfcRadarGraphic } from './NfcRadarGraphic';
 import { fireDoseConfetti } from '../utils/confetti';
 import { playNfcTapChime } from '../utils/sound';
@@ -21,6 +23,13 @@ interface NfcModalProps {
   medications: Medication[];
   onConfirmDose: (medicationId: string, method: 'nfc' | 'manual', scheduledTime?: string) => Promise<DoseEvent>;
   onCorrectDose?: (doseEventId: string) => Promise<void>;
+  onLinkNfcTag?: (medicationId: string, nfcTagId: string) => Promise<void>;
+}
+
+interface UnlinkedTagDetails {
+  serialNumber?: string;
+  rawPayload?: string;
+  detectedId: string;
 }
 
 export const NfcModal: React.FC<NfcModalProps> = ({
@@ -29,11 +38,14 @@ export const NfcModal: React.FC<NfcModalProps> = ({
   medications,
   onConfirmDose,
   onCorrectDose,
+  onLinkNfcTag,
 }) => {
   const [selectedMedId, setSelectedMedId] = useState<string>(medications[0]?.id || '');
   const [activeStep, setActiveStep] = useState<'scan' | 'confirm' | 'success'>('scan');
   const [isScanning, setIsScanning] = useState(false);
   const [scanMessage, setScanMessage] = useState('');
+  const [unlinkedTagInfo, setUnlinkedTagInfo] = useState<UnlinkedTagDetails | null>(null);
+  const [writeStatus, setWriteStatus] = useState<string | null>(null);
   const [loggedEvent, setLoggedEvent] = useState<DoseEvent | null>(null);
   const [undoSuccess, setUndoSuccess] = useState(false);
 
@@ -51,7 +63,9 @@ export const NfcModal: React.FC<NfcModalProps> = ({
   const handleNativeWebNfcScan = async () => {
     if (!hasHardwareNfc) return;
     setIsScanning(true);
-    setScanMessage('Ready. Hold your compatible NFC tag or Android device near the sensor...');
+    setUnlinkedTagInfo(null);
+    setWriteStatus(null);
+    setScanMessage('Ready. Hold any physical NFC card, sticker tag, or phone near your sensor...');
 
     try {
       const ndef = new (window as any).NDEFReader();
@@ -60,33 +74,99 @@ export const NfcModal: React.FC<NfcModalProps> = ({
       ndef.onreading = (event: any) => {
         setIsScanning(false);
         playNfcTapChime();
+
+        const serial = event.serialNumber || '';
+        const cleanSerial = serial.replace(/[:-]/g, '').toLowerCase();
+
+        // 1. Hardware UID / Serial Number match
+        if (serial) {
+          const matchedBySerial = medications.find(m => {
+            if (!m.nfcTagId) return false;
+            const cleanMedTag = m.nfcTagId.replace(/[:-]/g, '').toLowerCase();
+            return cleanMedTag === cleanSerial || m.nfcTagId.toLowerCase() === serial.toLowerCase();
+          });
+
+          if (matchedBySerial) {
+            setSelectedMedId(matchedBySerial.id);
+            setUnlinkedTagInfo(null);
+            setScanMessage(`Verified card hardware UID: ${serial}`);
+            setActiveStep('confirm');
+            return;
+          }
+        }
+
+        // 2. NDEF text/payload records match
+        let foundPayloadText = '';
         const decoder = new TextDecoder();
-        for (const record of event.message.records) {
-          const payloadText = decoder.decode(record.data);
-          const match = payloadText.match(/urn:healthvault:tag:([a-f0-9-]+)/i);
-          if (match && match[1]) {
-            const scannedUuid = match[1];
-            const matchedMed = medications.find(m => m.nfcTagId === scannedUuid);
-            if (matchedMed) {
-              setSelectedMedId(matchedMed.id);
-              setActiveStep('confirm');
-              return;
-            } else {
-              setScanMessage(`Scanned tag UUID (${scannedUuid.slice(0, 8)}...) is not bound to any local medication.`);
-              return;
+
+        if (event.message && event.message.records) {
+          for (const record of event.message.records) {
+            try {
+              if (record.data) {
+                const text = decoder.decode(record.data);
+                foundPayloadText = text;
+
+                // Match urn:healthvault:tag:<uuid>
+                const urnMatch = text.match(/urn:healthvault:tag:([a-f0-9-]+)/i);
+                // Match raw UUID
+                const rawUuidMatch = text.match(/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i);
+                const targetUuid = (urnMatch && urnMatch[1]) || (rawUuidMatch && rawUuidMatch[1]) || text.trim();
+
+                const matchedMed = medications.find(m =>
+                  m.nfcTagId && m.nfcTagId.toLowerCase() === targetUuid.toLowerCase()
+                );
+
+                if (matchedMed) {
+                  setSelectedMedId(matchedMed.id);
+                  setUnlinkedTagInfo(null);
+                  setScanMessage(`Verified HealthVault NFC Tag for ${matchedMed.name}.`);
+                  setActiveStep('confirm');
+                  return;
+                }
+              }
+            } catch {
+              // Continue checking other records
             }
           }
         }
-        setScanMessage('Tag read, but no HealthVault payload found.');
+
+        // 3. Physical Tag was successfully read, but not yet linked to any medication
+        const detectedIdentifier = serial || foundPayloadText.slice(0, 36) || `card-${Date.now().toString(16)}`;
+        setUnlinkedTagInfo({
+          serialNumber: serial || undefined,
+          rawPayload: foundPayloadText || undefined,
+          detectedId: detectedIdentifier
+        });
+        setScanMessage(`Physical card read (${serial ? 'UID: ' + serial : 'Unformatted tag'}). Link it to a medication below.`);
       };
 
       ndef.onreadingerror = () => {
         setIsScanning(false);
-        setScanMessage('Error reading NFC tag. Please try tapping again.');
+        setScanMessage('Error reading NFC tag. Please try holding the tag still near the sensor.');
       };
     } catch (err: any) {
       setIsScanning(false);
       setScanMessage(`Web NFC Scan error: ${err.message || 'Permission denied or NFC unavailable'}`);
+    }
+  };
+
+  const handleLinkAndConfirm = async (medId: string, tagId: string) => {
+    if (onLinkNfcTag) {
+      await onLinkNfcTag(medId, tagId);
+    }
+    setSelectedMedId(medId);
+    setUnlinkedTagInfo(null);
+    playNfcTapChime();
+    setActiveStep('confirm');
+  };
+
+  const handleWriteTag = async () => {
+    if (!selectedMed) return;
+    setWriteStatus('Hold tag near sensor to write HealthVault ID...');
+    const result = await writeNfcTagUuid(selectedMed.nfcTagId || selectedMed.id);
+    setWriteStatus(result.message);
+    if (result.success) {
+      playNfcTapChime();
     }
   };
 
@@ -113,6 +193,8 @@ export const NfcModal: React.FC<NfcModalProps> = ({
     setLoggedEvent(null);
     setUndoSuccess(false);
     setScanMessage('');
+    setUnlinkedTagInfo(null);
+    setWriteStatus(null);
   };
 
   return (
@@ -126,7 +208,7 @@ export const NfcModal: React.FC<NfcModalProps> = ({
             </div>
             <div>
               <span className="text-sm font-bold text-charcoal-900 tracking-tight">NFC Dose Reader & Sensor</span>
-              <p className="text-[11px] text-charcoal-500">Module 1: Privacy-first dose confirmation</p>
+              <p className="text-[11px] text-charcoal-500">Module 1: Privacy-first contactless dose confirmation</p>
             </div>
           </div>
           <button
@@ -141,7 +223,7 @@ export const NfcModal: React.FC<NfcModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className="p-6 overflow-y-auto">
+        <div className="p-6 overflow-y-auto max-h-[82vh]">
           {/* STEP 1: SCAN OR SELECT */}
           {activeStep === 'scan' && (
             <div className="space-y-5 animate-fade-up">
@@ -154,10 +236,71 @@ export const NfcModal: React.FC<NfcModalProps> = ({
                 />
               </div>
 
+              {/* UNLINKED TAG DETECTED CALLOUT (Fix for "No HealthVault payload found") */}
+              {unlinkedTagInfo && (
+                <div className="p-4 rounded-2xl bg-emerald-50/90 border-2 border-emerald-500/80 space-y-3 animate-scale-pop shadow-md shadow-emerald-950/10">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-emerald-950 flex items-center space-x-1.5">
+                      <Radio className="w-4 h-4 text-emerald-700 animate-pulse" />
+                      <span>Physical NFC Card Detected!</span>
+                    </span>
+                    <span className="text-[10px] font-mono bg-white px-2 py-0.5 rounded-md border border-emerald-300 font-bold text-emerald-900">
+                      UID: {unlinkedTagInfo.detectedId.slice(0, 16)}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-emerald-900 leading-relaxed font-medium">
+                    This card was recognized by your sensor. Select which medication below to bind to this card for instant tap logging:
+                  </p>
+
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {medications.map(med => (
+                      <button
+                        key={med.id}
+                        type="button"
+                        onClick={() => handleLinkAndConfirm(med.id, unlinkedTagInfo.detectedId)}
+                        className="w-full flex items-center justify-between p-2.5 rounded-xl bg-white border border-emerald-200 hover:border-emerald-600 hover:bg-emerald-100/40 text-xs text-left transition-all group shadow-xs active:scale-[0.99]"
+                      >
+                        <div className="flex items-center space-x-2.5">
+                          <Pill className="w-4 h-4 text-emerald-700" />
+                          <div>
+                            <span className="font-bold text-charcoal-900">{med.name}</span>
+                            <span className="block text-[10px] text-charcoal-500">{med.dosageStrength}</span>
+                          </div>
+                        </div>
+                        <span className="inline-flex items-center space-x-1 text-[11px] font-bold text-emerald-800 bg-emerald-100/70 px-2.5 py-1 rounded-lg group-hover:bg-emerald-800 group-hover:text-white transition-all">
+                          <Link2 className="w-3 h-3" />
+                          <span>Link & Log Dose</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {hasHardwareNfc && (
+                    <div className="pt-2 border-t border-emerald-200/60 flex items-center justify-between text-[11px]">
+                      <span className="text-emerald-800 font-medium">Have a blank NFC sticker?</span>
+                      <button
+                        type="button"
+                        onClick={handleWriteTag}
+                        className="inline-flex items-center space-x-1 text-emerald-900 font-bold hover:underline"
+                      >
+                        <PenTool className="w-3 h-3" />
+                        <span>Format & Write HealthVault ID</span>
+                      </button>
+                    </div>
+                  )}
+                  {writeStatus && (
+                    <p className="text-[10px] text-emerald-800 bg-white p-2 rounded-lg border border-emerald-200">
+                      {writeStatus}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-100 text-xs text-emerald-900 flex items-start space-x-2.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                 <p className="leading-relaxed">
-                  <strong>Zero PHI On Hardware Tag:</strong> Tags store only opaque non-sensitive UUIDs. No medication names or personal data ever exist on the physical tag.
+                  <strong>Zero PHI On Hardware Tag:</strong> Tags store only opaque non-sensitive UUIDs or serial numbers. No medication names or personal health data ever exist on the physical card.
                 </p>
               </div>
 
@@ -169,7 +312,7 @@ export const NfcModal: React.FC<NfcModalProps> = ({
                     <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-md font-bold">Android Chrome</span>
                   </div>
                   <p className="text-[11px] text-charcoal-600">
-                    Your device supports physical NFC reading through the Web NFC standard.
+                    Hold any NFC card (metro card, smartcard, sticker, or fob) against your device's NFC sensor.
                   </p>
                   <button
                     onClick={handleNativeWebNfcScan}
@@ -177,10 +320,10 @@ export const NfcModal: React.FC<NfcModalProps> = ({
                     className="w-full py-2.5 px-4 rounded-xl bg-emerald-800 text-white text-xs font-semibold hover:bg-emerald-900 flex items-center justify-center space-x-2 shadow-xs transition-all active:scale-[0.99]"
                   >
                     <Radio className="w-4 h-4 text-emerald-200" />
-                    <span>{isScanning ? 'Listening for NFC Tap...' : 'Scan Physical NFC Tag'}</span>
+                    <span>{isScanning ? 'Listening for NFC Tap...' : 'Scan Physical NFC Card'}</span>
                   </button>
                   {scanMessage && (
-                    <p className="text-[11px] text-charcoal-700 bg-white p-2 rounded-lg border border-charcoal-200 animate-fade-up">
+                    <p className="text-[11px] text-charcoal-700 bg-white p-2.5 rounded-lg border border-charcoal-200 animate-fade-up font-medium">
                       {scanMessage}
                     </p>
                   )}
@@ -197,10 +340,10 @@ export const NfcModal: React.FC<NfcModalProps> = ({
                   <span className="text-[10px] text-charcoal-500 font-medium">Demo Testing</span>
                 </div>
                 <p className="text-[11px] text-charcoal-600">
-                  Select a medication bottle below to simulate tapping its NFC sticker tag:
+                  Select a medication bottle below to simulate tapping its NFC tag:
                 </p>
 
-                <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                <div className="space-y-1.5 max-h-44 overflow-y-auto">
                   {medications.map((med) => (
                     <label
                       key={med.id}
@@ -216,7 +359,7 @@ export const NfcModal: React.FC<NfcModalProps> = ({
                         <div>
                           <span>{med.name}</span>
                           <span className="block text-[10px] text-charcoal-500 font-normal">
-                            UUID: {med.nfcTagId ? `${med.nfcTagId.slice(0, 13)}...` : 'Unassigned'}
+                            Tag ID: {med.nfcTagId ? `${med.nfcTagId.slice(0, 16)}...` : 'Not linked'}
                           </span>
                         </div>
                       </div>
@@ -264,8 +407,8 @@ export const NfcModal: React.FC<NfcModalProps> = ({
                   <span className="font-semibold">{selectedMed.currentStock} units</span>
                 </div>
                 <div className="flex justify-between text-charcoal-700">
-                  <span className="text-charcoal-500">Resolved UUID:</span>
-                  <span className="font-mono text-[10px] text-charcoal-500">{selectedMed.nfcTagId}</span>
+                  <span className="text-charcoal-500">Resolved Tag ID:</span>
+                  <span className="font-mono text-[10px] text-charcoal-500">{selectedMed.nfcTagId || 'Hardware UID Linked'}</span>
                 </div>
               </div>
 

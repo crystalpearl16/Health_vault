@@ -137,6 +137,14 @@ export const App: React.FC = () => {
     await refreshLocalState();
   };
 
+  const handleLinkNfcTag = async (medicationId: string, nfcTagId: string) => {
+    await db.medications.update(medicationId, {
+      nfcTagId,
+      updatedAt: new Date().toISOString()
+    });
+    await refreshLocalState();
+  };
+
   // Dose Confirmation Handler (Decrements stock & logs event)
   const handleConfirmDose = async (medicationId: string, method: 'nfc' | 'manual', scheduledTime?: string): Promise<DoseEvent> => {
     const med = medications.find(m => m.id === medicationId);
@@ -555,6 +563,7 @@ export const App: React.FC = () => {
         medications={medications}
         onConfirmDose={handleConfirmDose}
         onCorrectDose={handleCorrectDose}
+        onLinkNfcTag={handleLinkNfcTag}
       />
 
       {/* Auto-Call Reminder Modal (Judge Demo) */}
