@@ -13,6 +13,7 @@ import { Medication, DoseEvent } from '../types';
 import { isWebNfcSupported } from '../utils/nfc';
 import { NfcRadarGraphic } from './NfcRadarGraphic';
 import { fireDoseConfetti } from '../utils/confetti';
+import { playNfcTapChime } from '../utils/sound';
 
 interface NfcModalProps {
   isOpen: boolean;
@@ -43,6 +44,7 @@ export const NfcModal: React.FC<NfcModalProps> = ({
 
   const handleSimulatedTap = () => {
     if (!selectedMed) return;
+    playNfcTapChime();
     setActiveStep('confirm');
   };
 
@@ -57,6 +59,7 @@ export const NfcModal: React.FC<NfcModalProps> = ({
 
       ndef.onreading = (event: any) => {
         setIsScanning(false);
+        playNfcTapChime();
         const decoder = new TextDecoder();
         for (const record of event.message.records) {
           const payloadText = decoder.decode(record.data);
@@ -95,6 +98,7 @@ export const NfcModal: React.FC<NfcModalProps> = ({
     setUndoSuccess(false);
     setActiveStep('success');
     fireDoseConfetti();
+    playNfcTapChime();
   };
 
   const handleUndo = async () => {

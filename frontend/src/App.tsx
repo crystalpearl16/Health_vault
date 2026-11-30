@@ -17,6 +17,8 @@ import { Header } from './components/Header';
 import { OnboardingModal } from './components/OnboardingModal';
 import { NfcModal } from './components/NfcModal';
 import { AutoCallModal } from './components/AutoCallModal';
+import { NfcTapNotification, NfcNotificationPayload } from './components/NfcTapNotification';
+import { playNfcTapChime } from './utils/sound';
 
 // Views
 import { OverviewView } from './views/OverviewView';
@@ -39,6 +41,7 @@ export const App: React.FC = () => {
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [addMedModalOpen, setAddMedModalOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [nfcNotification, setNfcNotification] = useState<NfcNotificationPayload | null>(null);
 
   // Database states
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -155,10 +158,11 @@ export const App: React.FC = () => {
     await db.doseEvents.put(newEvent);
 
     // Decrement stock
+    let finalStock = med?.currentStock ?? 0;
     if (med && med.currentStock > 0) {
-      const updatedStock = med.currentStock - 1;
+      finalStock = med.currentStock - 1;
       await db.medications.update(med.id, {
-        currentStock: updatedStock,
+        currentStock: finalStock,
         updatedAt: nowIso
       });
 
@@ -169,7 +173,7 @@ export const App: React.FC = () => {
         medicationName: med.name,
         delta: -1,
         previousStock: med.currentStock,
-        newStock: updatedStock,
+        newStock: finalStock,
         reason: 'dose_logged',
         timestamp: nowIso
       };
@@ -177,6 +181,20 @@ export const App: React.FC = () => {
     }
 
     await refreshLocalState();
+
+    // Trigger on-screen confirmation notification with motion for NFC
+    if (method === 'nfc') {
+      playNfcTapChime();
+      setNfcNotification({
+        doseEventId: newEvent.id,
+        medicationName: med?.name || 'Medication',
+        dosageStrength: med?.dosageStrength,
+        remainingStock: finalStock,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        method: 'nfc',
+      });
+    }
+
     return newEvent;
   };
 
@@ -556,6 +574,13 @@ export const App: React.FC = () => {
         isOpen={isOnboardingOpen}
         onComplete={handleCompleteOnboarding}
         onLoadDemo={handleLoadDemoData}
+      />
+
+      {/* On-Screen Animated NFC Tap Confirmation Notification */}
+      <NfcTapNotification
+        notification={nfcNotification}
+        onDismiss={() => setNfcNotification(null)}
+        onUndo={handleCorrectDose}
       />
     </div>
   );
