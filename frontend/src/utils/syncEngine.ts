@@ -80,15 +80,23 @@ export function normalizeRoomCode(raw: string): string {
 }
 
 export function getDeviceId(): string {
-  if (typeof localStorage === 'undefined') return 'dev-ephemeral';
-  let id = localStorage.getItem(STORAGE_DEVICE_ID);
+  if (typeof sessionStorage === 'undefined') {
+    if (typeof localStorage === 'undefined') return 'dev-ephemeral';
+    let id = localStorage.getItem(STORAGE_DEVICE_ID);
+    if (!id) {
+      id = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      localStorage.setItem(STORAGE_DEVICE_ID, id);
+    }
+    return id;
+  }
+  let id = sessionStorage.getItem(STORAGE_DEVICE_ID);
   if (!id) {
     const rand =
       typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
         : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     id = `dev-${rand}`;
-    localStorage.setItem(STORAGE_DEVICE_ID, id);
+    sessionStorage.setItem(STORAGE_DEVICE_ID, id);
   }
   return id;
 }
@@ -116,13 +124,53 @@ export function getStoredRoomCode(): string {
   return code;
 }
 
-export function setStoredRoomCode(rawCode: string): string {
+export function setStoredRoomCode(rawCode: string, preserveVersionIfSame = false): string {
   const normalized = normalizeRoomCode(rawCode);
   if (typeof localStorage !== 'undefined' && normalized.length >= 3) {
+    const previous = localStorage.getItem(STORAGE_ROOM_CODE);
     localStorage.setItem(STORAGE_ROOM_CODE, normalized);
-    localStorage.setItem(STORAGE_SYNC_VERSION, '0');
+    if (!preserveVersionIfSame || previous !== normalized) {
+      localStorage.setItem(STORAGE_SYNC_VERSION, '0');
+    }
   }
   return normalized;
+}
+
+export function clearSyncStorage(): void {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem(STORAGE_ROOM_CODE);
+    localStorage.removeItem(STORAGE_SYNC_VERSION);
+  }
+}
+
+export async function clearLocalVaultData(): Promise<void> {
+  await db.transaction(
+    'rw',
+    [
+      db.userProfile,
+      db.medications,
+      db.doseEvents,
+      db.caregiver,
+      db.escalationEvents,
+      db.consultations,
+      db.recordSharingConsents,
+      db.stockAdjustments,
+      db.dailyIssues,
+    ],
+    async () => {
+      await Promise.all([
+        db.userProfile.clear(),
+        db.medications.clear(),
+        db.doseEvents.clear(),
+        db.caregiver.clear(),
+        db.escalationEvents.clear(),
+        db.consultations.clear(),
+        db.recordSharingConsents.clear(),
+        db.stockAdjustments.clear(),
+        db.dailyIssues.clear(),
+      ]);
+    }
+  );
 }
 
 export function getStoredSyncVersion(): number {
