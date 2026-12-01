@@ -35,7 +35,7 @@ const DEMO_CLINICIANS: Clinician[] = [
     id: 'doc-01',
     name: 'Dr. Sarah Mitchell, MD',
     specialty: 'Internal Medicine & Preventative Care',
-    avatarUrl: 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=150&auto=format&fit=crop&q=80',
+    avatarUrl: '',
     experienceYears: 14,
     modes: ['video', 'audio'],
     availableSlots: ['09:00 AM', '11:30 AM', '02:00 PM', '04:30 PM'],
@@ -45,7 +45,7 @@ const DEMO_CLINICIANS: Clinician[] = [
     id: 'doc-02',
     name: 'Dr. Rajesh Mehta, MD, FACC',
     specialty: 'Cardiology & Chronic Disease Care',
-    avatarUrl: 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=150&auto=format&fit=crop&q=80',
+    avatarUrl: '',
     experienceYears: 18,
     modes: ['video'],
     availableSlots: ['10:00 AM', '01:00 PM', '03:30 PM'],
@@ -55,7 +55,7 @@ const DEMO_CLINICIANS: Clinician[] = [
     id: 'doc-03',
     name: 'Dr. Elena Rostova, PharmD',
     specialty: 'Clinical Pharmacotherapy & Polypharmacy',
-    avatarUrl: 'https://images.unsplash.com/photo-1594824813515-7798365444a1?w=150&auto=format&fit=crop&q=80',
+    avatarUrl: '',
     experienceYears: 11,
     modes: ['video', 'audio'],
     availableSlots: ['11:00 AM', '02:30 PM', '05:00 PM'],
@@ -65,7 +65,7 @@ const DEMO_CLINICIANS: Clinician[] = [
     id: 'doc-04',
     name: 'Dr. Marcus Vance, MD',
     specialty: 'Endocrinology & Metabolic Health',
-    avatarUrl: 'https://images.unsplash.com/photo-1537368910025-700350fe46c7?w=150&auto=format&fit=crop&q=80',
+    avatarUrl: '',
     experienceYears: 16,
     modes: ['video'],
     availableSlots: ['09:30 AM', '12:00 PM', '03:00 PM'],
@@ -230,11 +230,9 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
             >
               <div className="space-y-3">
                 <div className="flex items-start space-x-3.5">
-                  <img
-                    src={clinician.avatarUrl}
-                    alt={clinician.name}
-                    className="w-14 h-14 rounded-2xl object-cover border border-charcoal-200 shadow-xs"
-                  />
+                  <div className="w-14 h-14 rounded-full bg-charcoal-100 border border-charcoal-200 flex items-center justify-center text-charcoal-600 shrink-0 shadow-xs">
+                    <User className="w-6 h-6" />
+                  </div>
                   <div>
                     <h3 className="text-sm font-bold text-charcoal-900">{clinician.name}</h3>
                     <p className="text-xs text-emerald-800 font-medium">{clinician.specialty}</p>
@@ -306,11 +304,9 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
               {bookingStep === 'details' && (
                 <div className="space-y-4">
                   <div className="flex items-center space-x-3 p-3 rounded-2xl bg-charcoal-50 border border-charcoal-100">
-                    <img
-                      src={selectedClinician.avatarUrl}
-                      alt={selectedClinician.name}
-                      className="w-12 h-12 rounded-xl object-cover"
-                    />
+                    <div className="w-12 h-12 rounded-full bg-charcoal-100 border border-charcoal-200 flex items-center justify-center text-charcoal-600 shrink-0">
+                      <User className="w-5 h-5" />
+                    </div>
                     <div>
                       <h4 className="text-xs font-bold text-charcoal-900">{selectedClinician.name}</h4>
                       <p className="text-[11px] text-charcoal-600">{selectedClinician.specialty}</p>
@@ -491,11 +487,9 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
                 {/* Doctor video feed */}
                 <div className="flex-1 rounded-2xl bg-charcoal-900 border border-charcoal-800 flex flex-col items-center justify-center relative overflow-hidden">
                   <div className="text-center space-x-2 space-y-3 z-10">
-                    <img
-                      src="https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=150&auto=format&fit=crop&q=80"
-                      alt="Doctor"
-                      className="w-24 h-24 rounded-full mx-auto object-cover border-2 border-emerald-500 shadow-md"
-                    />
+                    <div className="w-24 h-24 rounded-full mx-auto bg-charcoal-800 border-2 border-emerald-500 shadow-md flex items-center justify-center text-emerald-300">
+                      <User className="w-10 h-10" />
+                    </div>
                     <div>
                       <p className="text-sm font-bold text-white">{activeRoomBooking.clinicianName}</p>
                       <p className="text-xs text-emerald-400">{activeRoomBooking.specialty}</p>

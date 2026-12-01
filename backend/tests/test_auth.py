@@ -43,9 +43,10 @@ def test_register_and_two_device_login_sync():
     token1 = reg_data["token"]
     assert len(reg_data["activeDevices"]) == 1
 
-    # Device 1 pushes a medication snapshot to the account sync room
+    # Device 1 pushes a medication snapshot to the account sync room (authenticated)
     push_resp = client.post(
         f"/api/sync/room/{room_code}",
+        headers={"Authorization": f"Bearer {token1}"},
         json={
             "deviceId": "dev-mac-test-1",
             "deviceLabel": "Mac",
@@ -76,8 +77,11 @@ def test_register_and_two_device_login_sync():
     device_ids = {d["deviceId"] for d in login_data["activeDevices"]}
     assert device_ids == {"dev-mac-test-1", "dev-phone-test-2"}
 
-    # Device 2 pulls the synced snapshot using the account's syncRoomCode
-    pull_resp = client.get(f"/api/sync/room/{room_code}")
+    # Device 2 pulls the synced snapshot using the account's syncRoomCode (authenticated)
+    pull_resp = client.get(
+        f"/api/sync/room/{room_code}",
+        headers={"Authorization": f"Bearer {token2}"},
+    )
     assert pull_resp.status_code == 200
     pull_data = pull_resp.json()
     assert pull_data["exists"] is True
@@ -127,3 +131,54 @@ def test_google_dev_login_two_devices():
     assert r2.status_code == 200
     assert r2.json()["user"]["syncRoomCode"] == room1
     assert len(r2.json()["activeDevices"]) == 2
+
+
+def test_pair_code_and_password_reset_cross_device_login():
+    email = f"pairuser-{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "email": email,
+            "password": "InitialPass123",
+            "fullName": "Pair User",
+            "deviceId": "dev-1",
+            "deviceLabel": "Mac",
+        },
+    )
+    assert reg.status_code == 200
+    t1 = reg.json()["token"]
+    room = reg.json()["user"]["syncRoomCode"]
+
+    # Device 1 generates a 6-digit pairing code
+    pair_res = client.post("/api/auth/pair-code", headers={"Authorization": f"Bearer {t1}"})
+    assert pair_res.status_code == 200
+    code = pair_res.json()["pairCode"]
+    assert len(code) == 6
+
+    # Device 2 signs in using the 6-digit pairing code
+    p_login = client.post(
+        "/api/auth/pair-login",
+        json={"pairCode": code, "deviceId": "dev-2", "deviceLabel": "iPhone"},
+    )
+    assert p_login.status_code == 200
+    assert p_login.json()["user"]["syncRoomCode"] == room
+
+    # Password reset works cleanly and logs in
+    reset_res = client.post(
+        "/api/auth/reset-password",
+        json={
+            "email": email,
+            "newPassword": "UpdatedPass456",
+            "deviceId": "dev-3",
+            "deviceLabel": "iPad",
+        },
+    )
+    assert reset_res.status_code == 200
+    assert reset_res.json()["user"]["syncRoomCode"] == room
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": "UpdatedPass456", "deviceId": "dev-4", "deviceLabel": "Chrome"},
+    )
+    assert login_res.status_code == 200
+    assert login_res.json()["user"]["syncRoomCode"] == room

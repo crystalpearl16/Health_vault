@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { CaregiverConfig, EscalationEvent, Medication } from '../types';
 import { fireDoseConfetti } from '../utils/confetti';
+import { getAuthHeaders } from '../utils/vaultApi';
 
 interface CaregiverViewProps {
   caregiver: CaregiverConfig | null;
@@ -39,14 +40,25 @@ export const CaregiverView: React.FC<CaregiverViewProps> = ({
   onTriggerEscalationEvent,
 }) => {
   // Config form state
-  const [name, setName] = useState(caregiver?.name || 'Rohan Sharma');
-  const [phone, setPhone] = useState(caregiver?.phone || '+1 (555) 234-5678');
+  const [name, setName] = useState(caregiver?.name || '');
+  const [phone, setPhone] = useState(caregiver?.phone || '');
   const [escalationEnabled, setEscalationEnabled] = useState(caregiver?.escalationEnabled || false);
   const [quietStart, setQuietStart] = useState(caregiver?.quietStart || '22:00');
   const [quietEnd, setQuietEnd] = useState(caregiver?.quietEnd || '07:00');
   const [autoCallEnabled, setAutoCallEnabled] = useState(caregiver?.autoCallEnabled || false);
   const [autoCallDelayMinutes, setAutoCallDelayMinutes] = useState(caregiver?.autoCallDelayMinutes ?? 5);
   const [saveSuccess, setSaveSuccess] = useState(false);
+
+  // Keep form state synced when caregiver loads or updates from DB/sync
+  useEffect(() => {
+    setName(caregiver?.name || '');
+    setPhone(caregiver?.phone || '');
+    setEscalationEnabled(caregiver?.escalationEnabled || false);
+    setQuietStart(caregiver?.quietStart || '22:00');
+    setQuietEnd(caregiver?.quietEnd || '07:00');
+    setAutoCallEnabled(caregiver?.autoCallEnabled || false);
+    setAutoCallDelayMinutes(caregiver?.autoCallDelayMinutes ?? 5);
+  }, [caregiver]);
 
   // Auto-call simulation state
   const [autoCallStatus, setAutoCallStatus] = useState<'idle' | 'pending' | 'dialing' | 'connected' | 'ended'>('idle');
@@ -221,7 +233,10 @@ export const CaregiverView: React.FC<CaregiverViewProps> = ({
 
         fetch('/api/caregiver/auto-call', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAuthHeaders(),
+          },
           body: JSON.stringify({
             phoneNumber: phone,
             caregiverName: name,
@@ -274,7 +289,10 @@ export const CaregiverView: React.FC<CaregiverViewProps> = ({
     try {
       const res = await fetch('/api/caregiver/auto-call', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({
           phoneNumber: phone,
           caregiverName: name,

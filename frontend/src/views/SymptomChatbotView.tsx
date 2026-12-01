@@ -18,7 +18,7 @@ import {
   AlertTriangle,
   RotateCcw
 } from 'lucide-react';
-import { DailyIssueLog } from '../types';
+import { DailyIssueLog, PersistedChatMessage } from '../types';
 import {
   sendChatMessage,
   fetchChatbotStatus,
@@ -31,6 +31,8 @@ import { sanitizeInput } from '../utils/sanitize';
 
 interface SymptomChatbotViewProps {
   dailyIssues: DailyIssueLog[];
+  persistedMessages?: PersistedChatMessage[];
+  onUpdateChatHistory?: (messages: PersistedChatMessage[]) => Promise<void>;
   onAddIssue: (issue: Omit<DailyIssueLog, 'id' | 'loggedAt'>) => Promise<void>;
   onToggleDiscussed: (id: string, discussed: boolean) => Promise<void>;
   onDeleteIssue: (id: string) => Promise<void>;
@@ -80,21 +82,41 @@ const SYMPTOM_KEYWORDS: { keyword: string; label: string }[] = [
   { keyword: 'anxiety', label: 'Anxiety / Restlessness' },
 ];
 
+const DEFAULT_WELCOME_MSG: ChatMessage = {
+  id: 'welcome-1',
+  sender: 'bot',
+  text: "Hi! I'm your HealthVault Medical Information & Daily Check-in Assistant. I am grounded in verified clinical references (MedlinePlus and ICMR/WHO guidelines). Tell me any symptoms you're facing. I'll provide verified health information and help you save notes for your doctor consultation.",
+  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+};
+
 export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
   dailyIssues,
+  persistedMessages,
+  onUpdateChatHistory,
   onAddIssue,
   onToggleDiscussed,
   onDeleteIssue,
   onOpenCallNow,
 }) => {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome-1',
-      sender: 'bot',
-      text: "Hi! I'm your HealthVault Medical Information & Daily Check-in Assistant. I am grounded in verified clinical references (MedlinePlus and ICMR/WHO guidelines). Tell me any symptoms you're facing. I'll provide verified health information and help you save notes for your doctor consultation.",
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>(
+    persistedMessages && persistedMessages.length > 0
+      ? (persistedMessages as ChatMessage[])
+      : [DEFAULT_WELCOME_MSG]
+  );
+
+  useEffect(() => {
+    if (persistedMessages && persistedMessages.length > 0) {
+      setMessages(persistedMessages as ChatMessage[]);
+    }
+  }, [persistedMessages]);
+
+  const updateAndPersistMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
+    setMessages((prev) => {
+      const next = updater(prev);
+      onUpdateChatHistory?.(next as PersistedChatMessage[]);
+      return next;
+    });
+  };
   const [chatInput, setChatInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [currentEmergency, setCurrentEmergency] = useState<any | null>(null);
@@ -172,7 +194,7 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
       aiGenerated: false,
     });
 
-    setMessages(prev => [...prev, userMsg]);
+    updateAndPersistMessages(prev => [...prev, userMsg]);
     setIsProcessing(true);
 
     // Call Local LLM + RAG backend
@@ -194,7 +216,7 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
         emergencyDetails: apiRes.emergencyDetails,
         citations: apiRes.citations,
       };
-      setMessages(prev => [...prev, emergencyMsg]);
+      updateAndPersistMessages(prev => [...prev, emergencyMsg]);
       return;
     }
 
@@ -209,7 +231,7 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
         error: apiRes.error,
         citations: apiRes.citations,
       };
-      setMessages(prev => [...prev, errorBotMsg]);
+      updateAndPersistMessages(prev => [...prev, errorBotMsg]);
       return;
     }
 
@@ -226,7 +248,7 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
       savedToDoctorNotes: false,
     };
 
-    setMessages(prev => [...prev, successBotMsg]);
+    updateAndPersistMessages(prev => [...prev, successBotMsg]);
   };
 
   const handleSaveAiRecommendationToNotes = async (msg: ChatMessage) => {
@@ -242,7 +264,7 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
       consentGivenToSave: true,
     });
 
-    setMessages(prev =>
+    updateAndPersistMessages(prev =>
       prev.map(m => (m.id === msg.id ? { ...m, savedToDoctorNotes: true } : m))
     );
   };

@@ -43,6 +43,10 @@ import {
 interface HealthTrackersViewProps {
   medications: Medication[];
   userName?: string;
+  persistedTrackers?: HealthTrackerConnection[] | null;
+  persistedBiometrics?: BiometricTelemetry | null;
+  onUpdateTrackers?: (trackers: HealthTrackerConnection[]) => Promise<void>;
+  onUpdateBiometrics?: (biometrics: BiometricTelemetry) => Promise<void>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -296,24 +300,18 @@ function BatteryIcon({ level }: { level: number }) {
 export const HealthTrackersView: React.FC<HealthTrackersViewProps> = ({
   medications,
   userName = 'you',
+  persistedTrackers,
+  persistedBiometrics,
+  onUpdateTrackers,
+  onUpdateBiometrics,
 }) => {
-  const [trackers, setTrackers] = useState<HealthTrackerConnection[]>(() => {
-    try {
-      const saved = localStorage.getItem('hv_connected_trackers');
-      return saved ? JSON.parse(saved) : DEFAULT_TRACKERS;
-    } catch {
-      return DEFAULT_TRACKERS;
-    }
-  });
+  const [trackers, setTrackers] = useState<HealthTrackerConnection[]>(
+    persistedTrackers && persistedTrackers.length > 0 ? persistedTrackers : DEFAULT_TRACKERS
+  );
 
-  const [biometrics, setBiometrics] = useState<BiometricTelemetry>(() => {
-    try {
-      const saved = localStorage.getItem('hv_biometrics');
-      return saved ? JSON.parse(saved) : DEFAULT_BIOMETRICS;
-    } catch {
-      return DEFAULT_BIOMETRICS;
-    }
-  });
+  const [biometrics, setBiometrics] = useState<BiometricTelemetry>(
+    persistedBiometrics || DEFAULT_BIOMETRICS
+  );
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
@@ -321,12 +319,16 @@ export const HealthTrackersView: React.FC<HealthTrackersViewProps> = ({
   const [connectingId, setConnectingId] = useState<string | null>(null);
 
   useEffect(() => {
-    try { localStorage.setItem('hv_connected_trackers', JSON.stringify(trackers)); } catch {}
-  }, [trackers]);
+    if (persistedTrackers && persistedTrackers.length > 0) {
+      setTrackers(persistedTrackers);
+    }
+  }, [persistedTrackers]);
 
   useEffect(() => {
-    try { localStorage.setItem('hv_biometrics', JSON.stringify(biometrics)); } catch {}
-  }, [biometrics]);
+    if (persistedBiometrics) {
+      setBiometrics(persistedBiometrics);
+    }
+  }, [persistedBiometrics]);
 
   const connectedCount = trackers.filter(t => t.connected).length;
 
@@ -336,35 +338,43 @@ export const HealthTrackersView: React.FC<HealthTrackersViewProps> = ({
       setConnectingId(id);
       setTimeout(() => {
         setConnectingId(null);
-        setTrackers(prev =>
-          prev.map(t => t.id === id ? { ...t, connected: true, lastSyncedAt: 'Just now' } : t)
+        const nextTrackers = trackers.map(t =>
+          t.id === id ? { ...t, connected: true, lastSyncedAt: 'Just now' } : t
         );
+        setTrackers(nextTrackers);
+        onUpdateTrackers?.(nextTrackers);
         setSyncNotice(`${tracker.name} connected. Biometric data authorized and synced.`);
         setTimeout(() => setSyncNotice(null), 3500);
       }, 1200);
     } else {
-      setTrackers(prev =>
-        prev.map(t => t.id === id ? { ...t, connected: false, lastSyncedAt: undefined } : t)
+      const nextTrackers = trackers.map(t =>
+        t.id === id ? { ...t, connected: false, lastSyncedAt: undefined } : t
       );
+      setTrackers(nextTrackers);
+      onUpdateTrackers?.(nextTrackers);
     }
-  }, [trackers]);
+  }, [trackers, onUpdateTrackers]);
 
   const handleSyncAll = () => {
     setIsSyncing(true);
     setSyncNotice(null);
     setTimeout(() => {
       const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      setTrackers(prev =>
-        prev.map(t => t.connected ? { ...t, lastSyncedAt: `${nowTime}` } : t)
+      const nextTrackers = trackers.map(t =>
+        t.connected ? { ...t, lastSyncedAt: `${nowTime}` } : t
       );
-      setBiometrics(prev => ({
-        ...prev,
+      const nextBiometrics: BiometricTelemetry = {
+        ...biometrics,
         restingHeartRate: 62 + Math.floor(Math.random() * 4),
-        dailySteps: prev.dailySteps + Math.floor(Math.random() * 180),
-        activeCalories: prev.activeCalories + Math.floor(Math.random() * 18),
+        dailySteps: biometrics.dailySteps + Math.floor(Math.random() * 180),
+        activeCalories: biometrics.activeCalories + Math.floor(Math.random() * 18),
         heartRateVariability: 54 + Math.floor(Math.random() * 8),
         lastUpdated: `Synced at ${nowTime}`,
-      }));
+      };
+      setTrackers(nextTrackers);
+      setBiometrics(nextBiometrics);
+      onUpdateTrackers?.(nextTrackers);
+      onUpdateBiometrics?.(nextBiometrics);
       setIsSyncing(false);
       setSyncNotice(`${connectedCount} connected trackers refreshed · Biometrics updated at ${nowTime}`);
       setTimeout(() => setSyncNotice(null), 4000);
@@ -372,7 +382,7 @@ export const HealthTrackersView: React.FC<HealthTrackersViewProps> = ({
   };
 
   const handleImportSampleData = () => {
-    setBiometrics({
+    const imported: BiometricTelemetry = {
       restingHeartRate: 63,
       heartRateVariability: 62,
       bloodOxygen: 99,
@@ -386,7 +396,9 @@ export const HealthTrackersView: React.FC<HealthTrackersViewProps> = ({
       dayStrain: 13.8,
       recoveryPercentage: 86,
       lastUpdated: 'Imported from Apple HealthKit Export',
-    });
+    };
+    setBiometrics(imported);
+    onUpdateBiometrics?.(imported);
     setImportModalOpen(false);
     setSyncNotice('Apple HealthKit & Google Health Connect sample biometrics imported.');
     setTimeout(() => setSyncNotice(null), 4500);

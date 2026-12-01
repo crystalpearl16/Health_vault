@@ -9,10 +9,12 @@ Implements:
 
 import os
 import time
+import base64
 import secrets
 import hashlib
 from typing import Dict, Tuple, List, Optional
 from collections import defaultdict
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response, JSONResponse
@@ -75,6 +77,81 @@ def secure_compare(a: str, b: str) -> bool:
 
 
 # ==========================================
+# 1b. AES-256-GCM Encryption at Rest
+# ==========================================
+
+_ENC_PREFIX = "hv_enc_v1:"
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _get_vault_key_path() -> str:
+    if os.getenv("VERCEL") or not os.access(_BACKEND_DIR, os.W_OK):
+        return "/tmp/.vault_key"
+    return os.path.join(_BACKEND_DIR, ".vault_key")
+
+
+def _load_or_create_aes_key() -> bytes:
+    env_key = (os.getenv("VAULT_ENCRYPTION_KEY") or "").strip()
+    if env_key:
+        # Derive a deterministic 32-byte key from configured secret
+        return hashlib.sha256(env_key.encode("utf-8")).digest()
+
+    key_path = _get_vault_key_path()
+    if os.path.exists(key_path):
+        with open(key_path, "rb") as f:
+            raw = f.read().strip()
+        decoded = base64.urlsafe_b64decode(raw)
+        if len(decoded) == 32:
+            return decoded
+
+    new_key = AESGCM.generate_key(bit_length=256)
+    try:
+        with open(key_path, "wb") as f:
+            f.write(base64.urlsafe_b64encode(new_key))
+        os.chmod(key_path, 0o600)
+    except Exception:
+        pass
+    return new_key
+
+
+_VAULT_AES_KEY = _load_or_create_aes_key()
+
+
+def encrypt_bytes(plaintext: bytes, aad: Optional[bytes] = None) -> bytes:
+    """Encrypts raw bytes using AES-256-GCM with a random 96-bit nonce."""
+    nonce = secrets.token_bytes(12)
+    aesgcm = AESGCM(_VAULT_AES_KEY)
+    ct = aesgcm.encrypt(nonce, plaintext, aad)
+    return nonce + ct
+
+
+def decrypt_bytes(ciphertext: bytes, aad: Optional[bytes] = None) -> bytes:
+    """Decrypts AES-256-GCM encrypted bytes (nonce || ciphertext+tag)."""
+    if len(ciphertext) < 28:
+        raise ValueError("Invalid encrypted payload.")
+    nonce, ct = ciphertext[:12], ciphertext[12:]
+    aesgcm = AESGCM(_VAULT_AES_KEY)
+    return aesgcm.decrypt(nonce, ct, aad)
+
+
+def encrypt_text(plaintext: str, aad: Optional[str] = None) -> str:
+    """Encrypts UTF-8 text with AES-256-GCM and returns prefixed base64 string."""
+    aad_bytes = aad.encode("utf-8") if aad else None
+    encrypted = encrypt_bytes(plaintext.encode("utf-8"), aad_bytes)
+    return _ENC_PREFIX + base64.urlsafe_b64encode(encrypted).decode("ascii")
+
+
+def decrypt_text(stored: str, aad: Optional[str] = None) -> str:
+    """Decrypts hv_enc_v1: prefixed text; returns plain input if legacy unencrypted."""
+    if not stored or not stored.startswith(_ENC_PREFIX):
+        return stored
+    encoded = stored[len(_ENC_PREFIX):]
+    raw = base64.urlsafe_b64decode(encoded.encode("ascii"))
+    aad_bytes = aad.encode("utf-8") if aad else None
+    return decrypt_bytes(raw, aad_bytes).decode("utf-8")
+
+
+# ==========================================
 # 2. In-Memory Sliding-Window Rate Limiter
 # ==========================================
 
@@ -129,6 +206,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             max_req = int(os.getenv("RATE_LIMIT_ADMIN", "20"))  # 20 req/min
         elif path.startswith("/api/sync"):
             max_req = int(os.getenv("RATE_LIMIT_SYNC", "600"))  # 600 req/min for cross-device sync
+        elif path.startswith("/api/vault"):
+            max_req = int(os.getenv("RATE_LIMIT_VAULT", "300"))  # 300 req/min for auto-save
         else:
             max_req = int(os.getenv("RATE_LIMIT_GLOBAL", "120"))  # 120 req/min
 

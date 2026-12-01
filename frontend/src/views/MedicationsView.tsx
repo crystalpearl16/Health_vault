@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Pill,
   Plus,
@@ -54,6 +55,12 @@ export const MedicationsView: React.FC<MedicationsViewProps> = ({
   const [formError, setFormError] = useState('');
   const [copiedUuid, setCopiedUuid] = useState(false);
   const [nfcWriteStatus, setNfcWriteStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isAddModalOpen) {
+      openAddModal();
+    }
+  }, [isAddModalOpen]);
 
   const filteredMeds = medications.filter(med => {
     const matchesSearch = med.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -364,11 +371,11 @@ export const MedicationsView: React.FC<MedicationsViewProps> = ({
         )}
       </div>
 
-      {/* Add / Edit Medication Modal */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-charcoal-900/60 backdrop-blur-sm animate-fade-up">
-          <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-charcoal-100 overflow-hidden flex flex-col max-h-[90vh] animate-scale-pop">
-            <div className="px-6 py-4 border-b border-charcoal-100 flex items-center justify-between">
+      {/* Add / Edit Medication Modal (portaled to document.body so parent transforms never clip top fields) */}
+      {modalOpen && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-charcoal-900/60 backdrop-blur-sm">
+          <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-charcoal-100 overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-6 py-4 border-b border-charcoal-100 flex items-center justify-between shrink-0">
               <div className="flex items-center space-x-2">
                 <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-800 flex items-center justify-center">
                   <Pill className="w-4 h-4" />
@@ -378,6 +385,7 @@ export const MedicationsView: React.FC<MedicationsViewProps> = ({
                 </h3>
               </div>
               <button
+                type="button"
                 onClick={closeModal}
                 className="p-1.5 rounded-lg text-charcoal-400 hover:text-charcoal-600 hover:bg-charcoal-100 transition-colors"
               >
@@ -385,9 +393,9 @@ export const MedicationsView: React.FC<MedicationsViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4 flex-1">
+            <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4 flex-1 min-h-0">
               {formError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center space-x-2 animate-scale-pop">
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center space-x-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{formError}</span>
                 </div>
@@ -400,6 +408,7 @@ export const MedicationsView: React.FC<MedicationsViewProps> = ({
                 <input
                   type="text"
                   required
+                  autoFocus
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Vitamin D3, Metformin"
@@ -573,7 +582,8 @@ export const MedicationsView: React.FC<MedicationsViewProps> = ({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

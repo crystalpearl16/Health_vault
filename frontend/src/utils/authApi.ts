@@ -231,3 +231,58 @@ export async function logoutCurrentDevice(): Promise<void> {
     // Best-effort server logout
   }
 }
+
+export async function resetAccountPassword(params: {
+  email: string;
+  newPassword: string;
+}): Promise<AuthResponse> {
+  const res = await fetch('/api/auth/reset-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: params.email.trim().toLowerCase(),
+      newPassword: params.newPassword,
+      deviceId: getDeviceId(),
+      deviceLabel: getDeviceLabel(),
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, 'Could not reset password.'));
+  }
+  const data = (await res.json()) as AuthResponse;
+  setStoredAuthSession(data.token, data.user);
+  return data;
+}
+
+export async function requestPairCode(): Promise<{ pairCode: string; expiresAt: string } | null> {
+  const token = getStoredAuthToken();
+  if (!token) return null;
+  try {
+    const res = await fetch('/api/auth/pair-code', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function loginWithPairCode(pairCode: string): Promise<AuthResponse> {
+  const res = await fetch('/api/auth/pair-login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      pairCode: pairCode.trim(),
+      deviceId: getDeviceId(),
+      deviceLabel: getDeviceLabel(),
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, 'Invalid or expired pairing code.'));
+  }
+  const data = (await res.json()) as AuthResponse;
+  setStoredAuthSession(data.token, data.user);
+  return data;
+}

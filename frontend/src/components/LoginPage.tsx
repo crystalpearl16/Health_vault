@@ -21,7 +21,9 @@ import {
   fetchAuthConfig,
   loginAccount,
   loginWithGoogle,
+  loginWithPairCode,
   registerAccount,
+  resetAccountPassword,
   saveGoogleClientId,
 } from '../utils/authApi';
 import { fetchSyncInfo, getDeviceLabel } from '../utils/syncEngine';
@@ -53,14 +55,19 @@ declare global {
 
 interface LoginPageProps {
   onAuthSuccess: (auth: AuthResponse, isNewRegistration?: boolean) => Promise<void>;
+  initialPairCode?: string | null;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess, initialPairCode }) => {
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+
+  // Quick 6-digit device pairing
+  const [showPairPanel, setShowPairPanel] = useState(Boolean(initialPairCode));
+  const [pairCodeInput, setPairCodeInput] = useState(initialPairCode || '');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -91,6 +98,30 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess }) => {
       if (info.localIp) setLanIp(info.localIp);
     });
   }, []);
+
+  // Auto-sign in if opened via QR link with ?pair=<code>
+  useEffect(() => {
+    if (!initialPairCode) return;
+    let cancelled = false;
+    setIsSubmitting(true);
+    setStatusMsg('Pairing with your signed-in device...');
+    loginWithPairCode(initialPairCode)
+      .then((auth) => {
+        if (!cancelled) return onAuthSuccess(auth, false);
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setStatusMsg(null);
+          setErrorMsg(err?.message || 'Pairing code expired. Sign in with your email/Google or generate a new code.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsSubmitting(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPairCode]);
 
   // Load Google Identity Services script when googleClientId is present
   useEffect(() => {
@@ -171,20 +202,43 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess }) => {
     setErrorMsg(null);
     setStatusMsg(null);
     setIsSubmitting(true);
+    const cleanEmail = email.trim().toLowerCase();
     try {
       if (mode === 'register') {
         const auth = await registerAccount({
-          email,
+          email: cleanEmail,
           password,
-          fullName: fullName.trim() || email.split('@')[0],
+          fullName: fullName.trim() || cleanEmail.split('@')[0],
         });
         await onAuthSuccess(auth, true);
+      } else if (mode === 'reset') {
+        const auth = await resetAccountPassword({
+          email: cleanEmail,
+          newPassword: password,
+        });
+        await onAuthSuccess(auth, false);
       } else {
-        const auth = await loginAccount({ email, password });
+        const auth = await loginAccount({ email: cleanEmail, password });
         await onAuthSuccess(auth, false);
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Authentication failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handlePairCodeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pairCodeInput.trim()) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setIsSubmitting(true);
+    try {
+      const auth = await loginWithPairCode(pairCodeInput);
+      await onAuthSuccess(auth, false);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Invalid or expired pairing code.');
     } finally {
       setIsSubmitting(false);
     }
@@ -337,12 +391,67 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess }) => {
               >
                 Create Account
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('reset');
+                  setErrorMsg(null);
+                }}
+                className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                  mode === 'reset'
+                    ? 'bg-white text-charcoal-900 shadow-xs'
+                    : 'text-charcoal-500 hover:text-charcoal-800'
+                }`}
+              >
+                Reset Password
+              </button>
             </div>
 
             {errorMsg && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-start space-x-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs space-y-2">
+                <div className="flex items-start space-x-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{errorMsg}</span>
+                </div>
+                <div className="flex flex-wrap gap-2 pl-6">
+                  {errorMsg.toLowerCase().includes('create account') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('register');
+                        setErrorMsg(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-[11px] font-bold text-rose-900 hover:bg-rose-100"
+                    >
+                      Switch to Create Account
+                    </button>
+                  )}
+                  {errorMsg.toLowerCase().includes('reset password') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('reset');
+                        setErrorMsg(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-[11px] font-bold text-rose-900 hover:bg-rose-100"
+                    >
+                      Reset Password Now
+                    </button>
+                  )}
+                  {errorMsg.toLowerCase().includes('google') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowGooglePanel(true);
+                        setDevGoogleEmail(email.trim());
+                        setErrorMsg(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-[11px] font-bold text-rose-900 hover:bg-rose-100"
+                    >
+                      Use Google Sign-In
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -537,7 +646,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess }) => {
                       required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="e.g. Ananya Sharma"
+                      placeholder="e.g. Full Name"
                       className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-charcoal-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
                     />
                   </div>
@@ -553,6 +662,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess }) => {
                   <input
                     type="email"
                     required
+                    autoComplete="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@example.com"
@@ -563,7 +676,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess }) => {
 
               <div>
                 <label className="block text-xs font-semibold text-charcoal-700 mb-1">
-                  Password
+                  {mode === 'reset' ? 'New Password' : 'Password'}
                 </label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-charcoal-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -571,9 +684,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess }) => {
                     type={showPassword ? 'text' : 'password'}
                     required
                     minLength={6}
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === 'register' ? 'At least 6 characters' : 'Enter your password'}
+                    placeholder={mode === 'login' ? 'Enter your password' : 'At least 6 characters'}
                     className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-charcoal-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   />
                   <button
@@ -596,14 +713,59 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess }) => {
                   {isSubmitting
                     ? mode === 'register'
                       ? 'Creating Vault...'
+                      : mode === 'reset'
+                      ? 'Updating Password & Signing In...'
                       : 'Signing In & Syncing...'
                     : mode === 'register'
                     ? 'Create Account & Sync'
+                    : mode === 'reset'
+                    ? 'Save New Password & Sign In'
                     : 'Sign In & Sync'}
                 </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
+
+            {/* Quick 6-digit Pairing Code from an already signed-in device */}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPairPanel(!showPairPanel)}
+                className="w-full text-center text-[11px] font-semibold text-emerald-800 hover:underline"
+              >
+                {showPairPanel
+                  ? 'Hide 6-digit Device Pairing'
+                  : 'Already signed in on another device? Use a 6-digit Pairing Code'}
+              </button>
+
+              {showPairPanel && (
+                <form
+                  onSubmit={handlePairCodeSubmit}
+                  className="mt-2.5 p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2"
+                >
+                  <p className="text-[11px] text-emerald-950 leading-relaxed">
+                    Open <strong>Sync / Pair Devices</strong> on your signed-in device to get a 6-digit code (or scan its QR code) for instant 1-tap login:
+                  </p>
+                  <div className="flex items-center space-x-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={pairCodeInput}
+                      onChange={(e) => setPairCodeInput(e.target.value.replace(/\s+/g, ''))}
+                      placeholder="6-digit code (e.g. 482910)"
+                      className="flex-1 px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSubmitting || !pairCodeInput.trim()}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      Pair &amp; Login
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
 
             <div className="pt-2 border-t border-charcoal-100 flex items-center justify-between text-[11px] text-charcoal-500">
               <span className="flex items-center space-x-1.5">

@@ -14,7 +14,9 @@ import {
   HeartHandshake,
   Video,
   Eye,
-  Info
+  Info,
+  Trash2,
+  Paperclip
 } from 'lucide-react';
 import {
   UserProfile,
@@ -22,7 +24,8 @@ import {
   DoseEvent,
   CaregiverConfig,
   ConsultationBooking,
-  RecordSharingConsent
+  RecordSharingConsent,
+  MedicalDocumentMeta
 } from '../types';
 import {
   isWebCryptoAvailable,
@@ -30,6 +33,15 @@ import {
   decryptVaultData,
   EncryptedVaultPayload
 } from '../utils/crypto';
+import {
+  uploadUserDocument,
+  downloadUserDocument,
+  deleteUserDocument,
+  listServerVaultBackups,
+  createServerVaultBackup,
+  fetchServerVaultBackup,
+  VaultBackupMeta
+} from '../utils/vaultApi';
 
 interface DataOwnershipViewProps {
   user: UserProfile | null;
@@ -38,6 +50,8 @@ interface DataOwnershipViewProps {
   caregiver: CaregiverConfig | null;
   consultations: ConsultationBooking[];
   sharingConsents: RecordSharingConsent[];
+  documents?: MedicalDocumentMeta[];
+  onRefreshDocuments?: () => Promise<void>;
   onRevokeConsent: (consentId: string) => Promise<void>;
   onRestoreVaultData: (vaultData: any) => Promise<void>;
 }
@@ -49,10 +63,31 @@ export const DataOwnershipView: React.FC<DataOwnershipViewProps> = ({
   caregiver,
   consultations,
   sharingConsents,
+  documents = [],
+  onRefreshDocuments,
   onRevokeConsent,
   onRestoreVaultData,
 }) => {
   const [activeTab, setActiveTab] = useState<'my_data' | 'consent' | 'export' | 'security'>('my_data');
+
+  // Medical Document upload states
+  const [docFile, setDocFile] = useState<File | null>(null);
+  const [docTitle, setDocTitle] = useState('');
+  const [docCategory, setDocCategory] = useState('Lab Report');
+  const [docDoctor, setDocDoctor] = useState(user?.doctorName || '');
+  const [docHospital, setDocHospital] = useState(user?.hospitalName || '');
+  const [docDate, setDocDate] = useState('');
+  const [docNotes, setDocNotes] = useState('');
+  const [docUploading, setDocUploading] = useState(false);
+  const [docStatus, setDocStatus] = useState<string | null>(null);
+
+  // Server backup states
+  const [serverBackups, setServerBackups] = useState<VaultBackupMeta[]>([]);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    listServerVaultBackups().then(setServerBackups);
+  }, []);
 
   // Encryption states
   const [passphrase, setPassphrase] = useState('');
@@ -123,9 +158,9 @@ export const DataOwnershipView: React.FC<DataOwnershipViewProps> = ({
 </head>
 <body>
   <h1>HealthVault Personal Health Summary</h1>
-  <p><strong>Patient Name:</strong> ${user?.fullName || 'Ananya Sharma'} (Age: ${user?.age || 32})</p>
+  <p><strong>Patient Name:</strong> ${user?.fullName || 'Patient'} (Age: ${user?.age || 'N/A'})</p>
   <p><strong>Emergency Contact:</strong> ${user?.emergencyContact || 'None'}</p>
-  <p><strong>Designated Caregiver:</strong> ${caregiver?.name || 'Rohan Sharma'} (${caregiver?.phone || 'N/A'})</p>
+  <p><strong>Designated Caregiver:</strong> ${caregiver?.name || 'Not configured'} (${caregiver?.phone || 'N/A'})</p>
   <p><strong>Generated On:</strong> ${new Date().toLocaleString()}</p>
 
   <h2>Current Medication Regimen</h2>
@@ -328,23 +363,178 @@ export const DataOwnershipView: React.FC<DataOwnershipViewProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div className="p-3 rounded-xl bg-charcoal-50">
                 <span className="text-charcoal-500 block text-[10px] uppercase">Full Name</span>
-                <span className="font-bold text-charcoal-900">{user?.fullName || 'Ananya Sharma'}</span>
+                <span className="font-bold text-charcoal-900">{user?.fullName || 'Not set'}</span>
               </div>
               <div className="p-3 rounded-xl bg-charcoal-50">
                 <span className="text-charcoal-500 block text-[10px] uppercase">Age</span>
-                <span className="font-bold text-charcoal-900">{user?.age || 32}</span>
+                <span className="font-bold text-charcoal-900">{user?.age ?? 'N/A'}</span>
               </div>
               <div className="p-3 rounded-xl bg-charcoal-50">
                 <span className="text-charcoal-500 block text-[10px] uppercase">Emergency Contact</span>
                 <span className="font-bold text-charcoal-900">{user?.emergencyContact || 'None'}</span>
               </div>
               <div className="p-3 rounded-xl bg-charcoal-50">
-                <span className="text-charcoal-500 block text-[10px] uppercase">Vault Created</span>
+                <span className="text-charcoal-500 block text-[10px] uppercase">Primary Doctor / Hospital</span>
                 <span className="font-bold text-charcoal-900">
-                  {user?.createdAt ? new Date(user.createdAt).toLocaleDateString() : 'Active'}
+                  {[user?.doctorName, user?.hospitalName].filter(Boolean).join(' · ') || 'Not set'}
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* Personal Medical Reports & Documents (Encrypted at Rest) */}
+          <div className="p-5 rounded-2xl bg-surface border border-charcoal-100 space-y-4 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-charcoal-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-charcoal-900 flex items-center space-x-2">
+                  <Paperclip className="w-4 h-4 text-emerald-700" />
+                  <span>Uploaded Medical Reports &amp; Documents ({documents.length})</span>
+                </h3>
+                <p className="text-[11px] text-charcoal-500">
+                  Encrypted with AES-256-GCM at rest and strictly isolated to your account.
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!docFile || !docTitle.trim()) return;
+                setDocUploading(true);
+                setDocStatus(null);
+                try {
+                  await uploadUserDocument({
+                    file: docFile,
+                    title: docTitle.trim(),
+                    category: docCategory,
+                    doctorName: docDoctor.trim(),
+                    hospitalName: docHospital.trim(),
+                    reportDate: docDate,
+                    notes: docNotes.trim(),
+                  });
+                  setDocFile(null);
+                  setDocTitle('');
+                  setDocNotes('');
+                  setDocStatus('Document encrypted and saved permanently to your HealthVault.');
+                  await onRefreshDocuments?.();
+                } catch (err: any) {
+                  setDocStatus(`Upload failed: ${err?.message || 'Error'}`);
+                } finally {
+                  setDocUploading(false);
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-3.5 rounded-xl bg-charcoal-50/70 border border-charcoal-100"
+            >
+              <input
+                type="text"
+                required
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
+                placeholder="Report Title (e.g. Blood Panel)"
+                className="px-3 py-2 rounded-xl border border-charcoal-200 bg-white text-xs"
+              />
+              <select
+                value={docCategory}
+                onChange={(e) => setDocCategory(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-charcoal-200 bg-white text-xs"
+              >
+                <option value="Lab Report">Lab Report</option>
+                <option value="Prescription">Prescription</option>
+                <option value="Imaging / Scan">Imaging / Scan</option>
+                <option value="Discharge Summary">Discharge Summary</option>
+                <option value="Other">Other</option>
+              </select>
+              <input
+                type="date"
+                value={docDate}
+                onChange={(e) => setDocDate(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-charcoal-200 bg-white text-xs"
+              />
+              <input
+                type="text"
+                value={docDoctor}
+                onChange={(e) => setDocDoctor(e.target.value)}
+                placeholder="Doctor Name (optional)"
+                className="px-3 py-2 rounded-xl border border-charcoal-200 bg-white text-xs"
+              />
+              <input
+                type="text"
+                value={docHospital}
+                onChange={(e) => setDocHospital(e.target.value)}
+                placeholder="Hospital / Lab (optional)"
+                className="px-3 py-2 rounded-xl border border-charcoal-200 bg-white text-xs"
+              />
+              <input
+                type="file"
+                required
+                onChange={(e) => setDocFile(e.target.files?.[0] || null)}
+                className="px-2 py-1.5 rounded-xl border border-charcoal-200 bg-white text-[11px]"
+              />
+              <input
+                type="text"
+                value={docNotes}
+                onChange={(e) => setDocNotes(e.target.value)}
+                placeholder="Notes (optional)"
+                className="sm:col-span-2 px-3 py-2 rounded-xl border border-charcoal-200 bg-white text-xs"
+              />
+              <button
+                type="submit"
+                disabled={docUploading || !docFile}
+                className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold flex items-center justify-center space-x-1.5 disabled:opacity-50"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{docUploading ? 'Encrypting & Uploading...' : 'Upload Report'}</span>
+              </button>
+            </form>
+
+            {docStatus && (
+              <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                {docStatus}
+              </p>
+            )}
+
+            {documents.length === 0 ? (
+              <p className="text-xs text-charcoal-500 text-center py-4">
+                No medical reports uploaded yet. Upload lab reports, prescriptions, or scans above.
+              </p>
+            ) : (
+              <div className="divide-y divide-charcoal-100 rounded-xl border border-charcoal-100 overflow-hidden">
+                {documents.map((doc) => (
+                  <div key={doc.id} className="p-3 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div>
+                      <p className="font-bold text-charcoal-900">{doc.title}</p>
+                      <p className="text-[11px] text-charcoal-500">
+                        {doc.category} · {doc.originalFilename} ({Math.max(1, Math.round(doc.fileSize / 1024))} KB)
+                        {doc.doctorName ? ` · ${doc.doctorName}` : ''}
+                        {doc.hospitalName ? ` · ${doc.hospitalName}` : ''}
+                        {doc.reportDate ? ` · ${doc.reportDate}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => downloadUserDocument(doc)}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-semibold flex items-center space-x-1"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await deleteUserDocument(doc.id);
+                          await onRefreshDocuments?.();
+                        }}
+                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
+                        title="Delete document"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Raw Medication Records Table */}
@@ -469,6 +659,7 @@ export const DataOwnershipView: React.FC<DataOwnershipViewProps> = ({
 
       {/* TAB 3: EXPORT CENTRE */}
       {activeTab === 'export' && (
+        <div className="space-y-6">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {/* Export JSON */}
           <div className="p-5 rounded-2xl bg-surface border border-charcoal-100 shadow-xs flex flex-col justify-between space-y-4">
@@ -529,6 +720,82 @@ export const DataOwnershipView: React.FC<DataOwnershipViewProps> = ({
               <span>Download Health Summary</span>
             </button>
           </div>
+        </div>
+
+        {/* Account Encrypted Cloud Backups & Recovery */}
+        <div className="p-5 rounded-2xl bg-surface border border-charcoal-100 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-charcoal-900 flex items-center space-x-2">
+                <Lock className="w-4 h-4 text-emerald-700" />
+                <span>Encrypted Account Snapshots &amp; Recovery</span>
+              </h3>
+              <p className="text-xs text-charcoal-500">
+                Create point-in-time AES-256-GCM encrypted snapshots stored under your authenticated account.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                setBackupStatus('Saving encrypted snapshot...');
+                try {
+                  await createServerVaultBackup({
+                    version: '2.0',
+                    user,
+                    medications,
+                    doseEvents,
+                    caregiver,
+                    consultations,
+                    sharingConsents,
+                  });
+                  const updated = await listServerVaultBackups();
+                  setServerBackups(updated);
+                  setBackupStatus('Encrypted snapshot created securely.');
+                } catch (err: any) {
+                  setBackupStatus(err?.message || 'Backup failed.');
+                }
+              }}
+              className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold shrink-0"
+            >
+              Create Recovery Snapshot
+            </button>
+          </div>
+          {backupStatus && (
+            <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+              {backupStatus}
+            </p>
+          )}
+          {serverBackups.length > 0 && (
+            <div className="divide-y divide-charcoal-100 rounded-xl border border-charcoal-100 overflow-hidden">
+              {serverBackups.map((bk) => (
+                <div key={bk.id} className="p-3 bg-white flex items-center justify-between text-xs">
+                  <div>
+                    <span className="font-mono font-bold text-charcoal-900">{bk.id}</span>
+                    <span className="text-charcoal-500 ml-2">
+                      {new Date(bk.uploadedAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await fetchServerVaultBackup(bk.id);
+                        await onRestoreVaultData(res.payload);
+                        setBackupStatus(`Restored snapshot ${bk.id} to your account.`);
+                      } catch (err: any) {
+                        setBackupStatus(err?.message || 'Restore failed.');
+                      }
+                    }}
+                    className="px-3 py-1 rounded-lg bg-charcoal-100 hover:bg-charcoal-200 text-charcoal-800 font-semibold flex items-center space-x-1"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Restore</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         </div>
       )}
 

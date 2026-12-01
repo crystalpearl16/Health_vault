@@ -20,7 +20,7 @@ import {
   getDeviceLabel,
   normalizeRoomCode,
 } from '../utils/syncEngine';
-import { ActiveDeviceSession } from '../utils/authApi';
+import { ActiveDeviceSession, requestPairCode } from '../utils/authApi';
 
 interface SyncDevicesModalProps {
   isOpen: boolean;
@@ -52,29 +52,36 @@ export const SyncDevicesModal: React.FC<SyncDevicesModalProps> = ({
   onForceSync,
 }) => {
   const [lanIp, setLanIp] = useState<string | null>(null);
+  const [pairCode, setPairCode] = useState<string | null>(null);
   const [joinInput, setJoinInput] = useState('');
   const [joinFeedback, setJoinFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [isJoining, setIsJoining] = useState(false);
   const [isSyncingNow, setIsSyncingNow] = useState(false);
-  const [copiedField, setCopiedField] = useState<'code' | 'url' | null>(null);
+  const [copiedField, setCopiedField] = useState<'code' | 'url' | 'pair' | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     fetchSyncInfo().then((info) => {
       if (info.localIp) setLanIp(info.localIp);
     });
+    requestPairCode().then((res) => {
+      if (res?.pairCode) setPairCode(res.pairCode);
+    });
   }, [isOpen]);
 
   const phonePairingUrl = useMemo(() => {
-    if (typeof window === 'undefined') return `https://healthvault.app/?sync=${roomCode}`;
+    const qs = pairCode
+      ? `?pair=${encodeURIComponent(pairCode)}`
+      : `?sync=${encodeURIComponent(roomCode)}`;
+    if (typeof window === 'undefined') return `https://healthvault.app/${qs}`;
     const { protocol, hostname, port, origin } = window.location;
     const isLocalHost = hostname === 'localhost' || hostname === '127.0.0.1';
     if (isLocalHost && lanIp) {
       const portPart = port ? `:${port}` : '';
-      return `${protocol}//${lanIp}${portPart}/?sync=${encodeURIComponent(roomCode)}`;
+      return `${protocol}//${lanIp}${portPart}/${qs}`;
     }
-    return `${origin}/?sync=${encodeURIComponent(roomCode)}`;
-  }, [roomCode, lanIp]);
+    return `${origin}/${qs}`;
+  }, [roomCode, lanIp, pairCode]);
 
   const qrMatrix = useMemo(() => generateQrMatrix(phonePairingUrl), [phonePairingUrl]);
   const isHttpOnlyLan = phonePairingUrl.startsWith('http://');
@@ -82,7 +89,7 @@ export const SyncDevicesModal: React.FC<SyncDevicesModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleCopy = async (text: string, field: 'code' | 'url') => {
+  const handleCopy = async (text: string, field: 'code' | 'url' | 'pair') => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(field);
@@ -275,17 +282,51 @@ export const SyncDevicesModal: React.FC<SyncDevicesModalProps> = ({
 
             {/* Code + URL */}
             <div className="sm:col-span-3 flex flex-col justify-between space-y-3">
+              {pairCode && (
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                      6-Digit Quick Sign-In Code (Valid 10m)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        requestPairCode().then((res) => {
+                          if (res?.pairCode) setPairCode(res.pairCode);
+                        })
+                      }
+                      className="text-[10px] font-semibold text-emerald-800 hover:underline"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  <div className="mt-1 flex items-center space-x-2">
+                    <div className="flex-1 px-3 py-2 rounded-xl bg-white border border-emerald-300 font-mono text-lg font-extrabold tracking-[0.25em] text-emerald-950 text-center shadow-xs">
+                      {pairCode}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(pairCode, 'pair')}
+                      className="px-3 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold flex items-center space-x-1 transition-colors"
+                    >
+                      {copiedField === 'pair' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedField === 'pair' ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
-                  Your Account Sync Code
+                <span className="text-[11px] font-bold uppercase tracking-wider text-charcoal-600">
+                  Account Sync Room
                 </span>
-                <div className="mt-1.5 flex items-center space-x-2">
-                  <div className="flex-1 px-3.5 py-2.5 rounded-xl bg-white border border-emerald-200 font-mono text-lg font-extrabold tracking-widest text-charcoal-900 text-center shadow-xs">
+                <div className="mt-1 flex items-center space-x-2">
+                  <div className="flex-1 px-3.5 py-2 rounded-xl bg-white border border-charcoal-200 font-mono text-sm font-bold tracking-widest text-charcoal-900 text-center shadow-xs">
                     {roomCode}
                   </div>
                   <button
                     onClick={() => handleCopy(roomCode, 'code')}
-                    className="px-3 py-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold flex items-center space-x-1 transition-colors"
+                    className="px-3 py-2 rounded-xl bg-charcoal-900 hover:bg-charcoal-800 text-white text-xs font-semibold flex items-center space-x-1 transition-colors"
                   >
                     {copiedField === 'code' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedField === 'code' ? 'Copied' : 'Copy'}</span>

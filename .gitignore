@@ -33,6 +33,7 @@ dist-ssr/
 *.pem
 *.key
 *.cert
+.vault_key
 
 # Logs
 *.log

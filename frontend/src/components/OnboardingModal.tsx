@@ -26,14 +26,13 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [step, setStep] = useState<number>(1);
 
   // Form states
-  const [fullName, setFullName] = useState('Ananya Sharma');
-  const [age, setAge] = useState<number>(32);
-  const [emergencyContact, setEmergencyContact] = useState('Rohan Sharma (+1 555-234-5678)');
-  const [profilePhoto, setProfilePhoto] = useState('https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80');
+  const [fullName, setFullName] = useState('');
+  const [age, setAge] = useState<number>(30);
+  const [emergencyContact, setEmergencyContact] = useState('');
 
   // Caregiver states
-  const [caregiverName, setCaregiverName] = useState('Rohan Sharma');
-  const [caregiverPhone, setCaregiverPhone] = useState('+1 (555) 234-5678');
+  const [caregiverName, setCaregiverName] = useState('');
+  const [caregiverPhone, setCaregiverPhone] = useState('');
   // NOTE: Requirement: "Caregiver escalation must be disabled until the user explicitly enables consent."
   const [escalationConsent, setEscalationConsent] = useState(false);
   const [quietStart, setQuietStart] = useState('22:00');
@@ -44,10 +43,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const handleFinish = async () => {
     const user: UserProfile = {
       id: `user-${Date.now()}`,
-      fullName,
+      fullName: fullName.trim() || 'HealthVault User',
       age: Number(age) || 30,
-      emergencyContact,
-      profilePhoto,
+      emergencyContact: emergencyContact.trim(),
       createdAt: new Date().toISOString(),
       onboarded: true,
     };
@@ -177,22 +175,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       value={emergencyContact}
                       onChange={(e) => setEmergencyContact(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-charcoal-200 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-600 focus:border-transparent"
-                      placeholder="e.g. Rohan (+1 555-234-5678)"
+                      placeholder="e.g. Emergency Contact (+1 555-234-5678)"
                     />
                   </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-charcoal-700 mb-1">
-                    Profile Photo URL (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={profilePhoto}
-                    onChange={(e) => setProfilePhoto(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-charcoal-200 text-xs text-charcoal-600 focus:outline-hidden focus:ring-2 focus:ring-emerald-600"
-                    placeholder="https://..."
-                  />
                 </div>
               </div>
             </div>

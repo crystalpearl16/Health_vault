@@ -8,8 +8,14 @@ import {
   ConsultationBooking,
   RecordSharingConsent,
   StockAdjustment,
-  DailyIssueLog
+  DailyIssueLog,
+  PersistedChatMessage
 } from '../types';
+
+export interface AppKvRecord {
+  key: string;
+  value: any;
+}
 
 export class HealthVaultDB extends Dexie {
   userProfile!: Table<UserProfile, string>;
@@ -21,6 +27,8 @@ export class HealthVaultDB extends Dexie {
   recordSharingConsents!: Table<RecordSharingConsent, string>;
   stockAdjustments!: Table<StockAdjustment, string>;
   dailyIssues!: Table<DailyIssueLog, string>;
+  chatHistory!: Table<PersistedChatMessage, string>;
+  appKv!: Table<AppKvRecord, string>;
 
   constructor() {
     super('HealthVaultDB');
@@ -36,6 +44,10 @@ export class HealthVaultDB extends Dexie {
     });
     this.version(2).stores({
       dailyIssues: 'id, symptom, severity, loggedAt'
+    });
+    this.version(3).stores({
+      chatHistory: 'id',
+      appKv: 'key'
     });
   }
 }

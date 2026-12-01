@@ -19,9 +19,12 @@ from datetime import datetime
 from typing import Any, Dict, Optional, Set
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+
+from routes.auth import optional_current_user_dep
+import security
 
 router = APIRouter(prefix="/api/sync", tags=["Cross-Device Sync"])
 
@@ -177,9 +180,23 @@ def get_sync_info():
     }
 
 
+def _enforce_room_access(code: str, current_user: Optional[Dict[str, Any]]) -> None:
+    """User-bound rooms (HVU-*) require authentication and matching ownership."""
+    if code.startswith("HVU-"):
+        if not current_user:
+            raise HTTPException(status_code=401, detail="Authentication required for user sync room.")
+        if current_user.get("syncRoomCode") != code:
+            raise HTTPException(status_code=403, detail="Forbidden: You do not own this sync room.")
+
+
 @router.get("/room/{room_code}")
-async def get_sync_room(room_code: str, sinceVersion: Optional[int] = None):
+async def get_sync_room(
+    room_code: str,
+    sinceVersion: Optional[int] = None,
+    current_user: Optional[Dict[str, Any]] = Depends(optional_current_user_dep),
+):
     code = normalize_room_code(room_code)
+    _enforce_room_access(code, current_user)
 
     # Try KV store first when configured (for multi-instance Vercel serverless)
     kv_url, _ = _kv_credentials()
@@ -242,12 +259,13 @@ async def get_sync_room(room_code: str, sinceVersion: Optional[int] = None):
             "updatedBy": updated_by,
         }
 
+    decrypted_snapshot = security.decrypt_text(snapshot_json, aad=code)
     return {
         "exists": True,
         "changed": True,
         "roomCode": code,
         "version": version,
-        "snapshot": json.loads(snapshot_json),
+        "snapshot": json.loads(decrypted_snapshot),
         "lastEvent": json.loads(last_event_json) if last_event_json else None,
         "updatedAt": updated_at,
         "updatedBy": updated_by,
@@ -255,8 +273,13 @@ async def get_sync_room(room_code: str, sinceVersion: Optional[int] = None):
 
 
 @router.post("/room/{room_code}")
-async def push_sync_room(room_code: str, body: SyncPushIn):
+async def push_sync_room(
+    room_code: str,
+    body: SyncPushIn,
+    current_user: Optional[Dict[str, Any]] = Depends(optional_current_user_dep),
+):
     code = normalize_room_code(room_code)
+    _enforce_room_access(code, current_user)
     now_iso = datetime.utcnow().isoformat() + "Z"
 
     event_payload = dict(body.event) if body.event else None
@@ -265,7 +288,7 @@ async def push_sync_room(room_code: str, body: SyncPushIn):
         event_payload.setdefault("deviceLabel", body.deviceLabel)
         event_payload.setdefault("syncedAt", now_iso)
 
-    snapshot_str = json.dumps(body.snapshot)
+    snapshot_str = security.encrypt_text(json.dumps(body.snapshot), aad=code)
     event_str = json.dumps(event_payload) if event_payload is not None else None
 
     new_version = 1
@@ -337,8 +360,13 @@ async def push_sync_room(room_code: str, body: SyncPushIn):
 
 
 @router.get("/room/{room_code}/stream")
-async def stream_sync_room(room_code: str, request: Request):
+async def stream_sync_room(
+    room_code: str,
+    request: Request,
+    current_user: Optional[Dict[str, Any]] = Depends(optional_current_user_dep),
+):
     code = normalize_room_code(room_code)
+    _enforce_room_access(code, current_user)
     queue: asyncio.Queue = asyncio.Queue(maxsize=32)
     _room_subscribers[code].add(queue)
     is_serverless = bool(os.getenv("VERCEL"))

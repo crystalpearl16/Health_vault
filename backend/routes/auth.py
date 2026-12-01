@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from security import hash_password, verify_password
@@ -80,6 +80,15 @@ def init_auth_db() -> None:
             )
             """
         )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS pairing_codes (
+                code TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
     finally:
         conn.close()
@@ -134,7 +143,7 @@ def _user_row_to_dict(row: tuple) -> Dict[str, Any]:
         "email": row[1],
         "fullName": row[2],
         "authProvider": row[4],
-        "avatarUrl": row[6],
+        "avatarUrl": None,
         "syncRoomCode": row[7],
         "createdAt": row[8],
     }
@@ -200,13 +209,41 @@ def _list_active_devices(
     return devices
 
 
-def _extract_bearer_token(authorization: Optional[str]) -> str:
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="Authentication required.")
-    token = authorization.split(" ", 1)[1].strip()
-    if not token:
-        raise HTTPException(status_code=401, detail="Invalid authorization token.")
-    return token
+def _extract_bearer_token(
+    authorization: Optional[str], query_token: Optional[str] = None
+) -> str:
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        if token:
+            return token
+    if query_token and query_token.strip():
+        return query_token.strip()
+    raise HTTPException(status_code=401, detail="Authentication required.")
+
+
+def get_current_user_dep(
+    authorization: Optional[str] = Header(default=None),
+    token: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    raw_token = _extract_bearer_token(authorization, token)
+    init_auth_db()
+    conn = sqlite3.connect(get_db_path())
+    try:
+        user_dict, _, device_id = _resolve_session(conn, raw_token)
+        conn.commit()
+        user_dict["deviceId"] = device_id
+        return user_dict
+    finally:
+        conn.close()
+
+
+def optional_current_user_dep(
+    authorization: Optional[str] = Header(default=None),
+    token: Optional[str] = Query(default=None),
+) -> Optional[Dict[str, Any]]:
+    if not authorization and not token:
+        return None
+    return get_current_user_dep(authorization=authorization, token=token)
 
 
 def _resolve_session(conn: sqlite3.Connection, raw_token: str) -> tuple[Dict[str, Any], str, str]:
@@ -320,11 +357,39 @@ def register_user(body: RegisterIn):
     conn = sqlite3.connect(get_db_path())
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT id FROM users WHERE email = ?", (email,))
-        if cursor.fetchone():
+        cursor.execute("SELECT * FROM users WHERE email = ?", (email,))
+        existing_row = cursor.fetchone()
+        if existing_row:
+            existing_user_id = existing_row[0]
+            existing_pw_hash = existing_row[3]
+            existing_provider = existing_row[4]
+            # If user was created via Google Sign-In with no password yet, set password & log in
+            if not existing_pw_hash:
+                now_iso = _now_iso()
+                pw_hash = hash_password(body.password)
+                new_provider = "local+google" if "google" in existing_provider else "local"
+                cursor.execute(
+                    "UPDATE users SET password_hash = ?, auth_provider = ?, full_name = CASE WHEN full_name = '' THEN ? ELSE full_name END, updated_at = ? WHERE id = ?",
+                    (pw_hash, new_provider, full_name, now_iso, existing_user_id),
+                )
+                token = _create_session(conn, existing_user_id, body.deviceId, body.deviceLabel)
+                conn.commit()
+                cursor.execute("SELECT * FROM users WHERE id = ?", (existing_user_id,))
+                user_dict = _user_row_to_dict(cursor.fetchone())
+                devices = _list_active_devices(conn, existing_user_id, _hash_token(token))
+                return {"token": token, "user": user_dict, "activeDevices": devices}
+
+            # If user accidentally used Create Account with their existing matching credentials, sign them in seamlessly
+            if verify_password(body.password, existing_pw_hash):
+                token = _create_session(conn, existing_user_id, body.deviceId, body.deviceLabel)
+                conn.commit()
+                user_dict = _user_row_to_dict(existing_row)
+                devices = _list_active_devices(conn, existing_user_id, _hash_token(token))
+                return {"token": token, "user": user_dict, "activeDevices": devices}
+
             raise HTTPException(
                 status_code=409,
-                detail="An account with this email already exists. Please sign in instead.",
+                detail="An account with this email already exists. Use Sign In or Reset Password.",
             )
 
         user_id = f"usr-{uuid.uuid4().hex[:12]}"
@@ -362,23 +427,70 @@ def login_user(body: LoginIn):
         cursor.execute("SELECT * FROM users WHERE email = ?", (email,))
         row = cursor.fetchone()
         if not row:
-            raise HTTPException(status_code=401, detail="Invalid email or password.")
+            raise HTTPException(
+                status_code=401,
+                detail="No account found for this email. Click 'Create Account' to register.",
+            )
 
         stored_hash = row[3]
         if not stored_hash:
             raise HTTPException(
                 status_code=401,
-                detail="This account uses Google Sign-In. Please click 'Continue with Google'.",
+                detail="This account was created with Google Sign-In. Click 'Continue with Google' or use 'Reset Password' to add a password.",
             )
 
         if not verify_password(body.password, stored_hash):
-            raise HTTPException(status_code=401, detail="Invalid email or password.")
+            raise HTTPException(
+                status_code=401,
+                detail="Incorrect password for this account. Check your password or click 'Reset Password'.",
+            )
 
         user_id = row[0]
         token = _create_session(conn, user_id, body.deviceId, body.deviceLabel)
         conn.commit()
 
         user_dict = _user_row_to_dict(row)
+        devices = _list_active_devices(conn, user_id, _hash_token(token))
+    finally:
+        conn.close()
+
+    return {"token": token, "user": user_dict, "activeDevices": devices}
+
+
+class ResetPasswordIn(BaseModel):
+    email: str
+    newPassword: str = Field(..., min_length=6, max_length=128)
+    deviceId: str = Field(default="dev-web", max_length=128)
+    deviceLabel: str = Field(default="Web Browser", max_length=128)
+
+
+@router.post("/reset-password")
+def reset_password(body: ResetPasswordIn):
+    email = _normalize_email(body.email)
+    init_auth_db()
+    conn = sqlite3.connect(get_db_path())
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM users WHERE email = ?", (email,))
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(
+                status_code=404,
+                detail="No account found for this email. Use Create Account instead.",
+            )
+        user_id = row[0]
+        new_hash = hash_password(body.newPassword)
+        now_iso = _now_iso()
+        new_provider = "local+google" if "google" in row[4] else "local"
+        cursor.execute(
+            "UPDATE users SET password_hash = ?, auth_provider = ?, updated_at = ? WHERE id = ?",
+            (new_hash, new_provider, now_iso, user_id),
+        )
+        token = _create_session(conn, user_id, body.deviceId, body.deviceLabel)
+        conn.commit()
+
+        cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+        user_dict = _user_row_to_dict(cursor.fetchone())
         devices = _list_active_devices(conn, user_id, _hash_token(token))
     finally:
         conn.close()
@@ -412,7 +524,7 @@ async def login_with_google(body: GoogleAuthIn):
         google_sub = str(info["sub"])
         email = _normalize_email(info["email"])
         full_name = (info.get("name") or email.split("@")[0]).strip()
-        avatar_url = info.get("picture")
+        avatar_url = None
     elif body.accessToken:
         async with httpx.AsyncClient(timeout=6.0) as client:
             resp = await client.get(
@@ -427,7 +539,7 @@ async def login_with_google(body: GoogleAuthIn):
         google_sub = str(info["sub"])
         email = _normalize_email(info["email"])
         full_name = (info.get("name") or email.split("@")[0]).strip()
-        avatar_url = info.get("picture")
+        avatar_url = None
     elif body.devEmail:
         if configured_client_id:
             raise HTTPException(
@@ -465,13 +577,13 @@ async def login_with_google(body: GoogleAuthIn):
                 """
                 UPDATE users
                 SET google_sub = COALESCE(google_sub, ?),
-                    avatar_url = COALESCE(?, avatar_url),
+                    avatar_url = NULL,
                     full_name = CASE WHEN full_name = '' THEN ? ELSE full_name END,
                     auth_provider = ?,
                     updated_at = ?
                 WHERE id = ?
                 """,
-                (google_sub, avatar_url, full_name, new_provider, now_iso, user_id),
+                (google_sub, full_name, new_provider, now_iso, user_id),
             )
         else:
             user_id = f"usr-{uuid.uuid4().hex[:12]}"
@@ -559,3 +671,69 @@ def logout_current_device(authorization: Optional[str] = Header(default=None)):
     finally:
         conn.close()
     return {"success": True}
+
+
+class PairLoginIn(BaseModel):
+    pairCode: str = Field(..., min_length=4, max_length=16)
+    deviceId: str = Field(default="dev-web", max_length=128)
+    deviceLabel: str = Field(default="Web Browser", max_length=128)
+
+
+@router.post("/pair-code")
+def create_pair_code(authorization: Optional[str] = Header(default=None)):
+    raw_token = _extract_bearer_token(authorization)
+    init_auth_db()
+    conn = sqlite3.connect(get_db_path())
+    try:
+        user_dict, _, _ = _resolve_session(conn, raw_token)
+        now = datetime.utcnow()
+        now_iso = now.isoformat() + "Z"
+        expires_iso = (now + timedelta(minutes=10)).isoformat() + "Z"
+        code = "".join(str(secrets.randbelow(10)) for _ in range(6))
+
+        conn.execute("DELETE FROM pairing_codes WHERE expires_at < ?", (now_iso,))
+        conn.execute(
+            "INSERT OR REPLACE INTO pairing_codes (code, user_id, expires_at) VALUES (?, ?, ?)",
+            (code, user_dict["id"], expires_iso),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"pairCode": code, "expiresAt": expires_iso}
+
+
+@router.post("/pair-login")
+def login_with_pair_code(body: PairLoginIn):
+    code = (body.pairCode or "").strip()
+    now_iso = _now_iso()
+    init_auth_db()
+    conn = sqlite3.connect(get_db_path())
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT user_id, expires_at FROM pairing_codes WHERE code = ?",
+            (code,),
+        )
+        prow = cursor.fetchone()
+        if not prow or prow[1] < now_iso:
+            raise HTTPException(
+                status_code=401,
+                detail="Pairing code is invalid or expired. Generate a new one on your signed-in device.",
+            )
+
+        user_id = prow[0]
+        cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+        urow = cursor.fetchone()
+        if not urow:
+            raise HTTPException(status_code=404, detail="Account no longer exists.")
+
+        token = _create_session(conn, user_id, body.deviceId, body.deviceLabel)
+        conn.commit()
+
+        user_dict = _user_row_to_dict(urow)
+        devices = _list_active_devices(conn, user_id, _hash_token(token))
+    finally:
+        conn.close()
+
+    return {"token": token, "user": user_dict, "activeDevices": devices}

@@ -10,11 +10,51 @@ export interface UserProfile {
   id: string;
   fullName: string;
   age: number;
+  dateOfBirth?: string;
+  bloodGroup?: string;
+  allergies?: string;
+  medicalConditions?: string;
   emergencyContact: string;
-  profilePhoto?: string;
+  doctorName?: string;
+  hospitalName?: string;
+  doctorPhone?: string;
   createdAt: string;
+  updatedAt?: string;
   onboarded: boolean;
   demoProfileType?: 'green' | 'red';
+}
+
+export interface MedicalDocumentMeta {
+  id: string;
+  title: string;
+  category: string;
+  doctorName?: string;
+  hospitalName?: string;
+  reportDate?: string;
+  notes?: string;
+  originalFilename: string;
+  mimeType: string;
+  fileSize: number;
+  uploadedAt: string;
+}
+
+export interface PersistedChatMessage {
+  id: string;
+  sender: 'bot' | 'user';
+  text: string;
+  timestamp: string;
+  loggedSymptom?: string;
+  isAiGenerated?: boolean;
+  citations?: any[];
+  followUpQuestions?: string[];
+  isEmergency?: boolean;
+  emergencyDetails?: any;
+  error?: string | null;
+  savedToDoctorNotes?: boolean;
+}
+
+export interface UserPreferences {
+  autoConfirmNfc?: boolean;
 }
 
 export interface Medication {

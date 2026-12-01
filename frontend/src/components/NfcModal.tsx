@@ -29,6 +29,8 @@ interface NfcModalProps {
   onLinkNfcTag?: (medicationId: string, nfcTagId: string) => Promise<void>;
   syncRoomCode?: string;
   syncStatus?: SyncConnectionState;
+  autoConfirmNfc?: boolean;
+  onUpdateAutoConfirmNfc?: (enabled: boolean) => Promise<void>;
 }
 
 interface UnlinkedTagDetails {
@@ -46,6 +48,8 @@ export const NfcModal: React.FC<NfcModalProps> = ({
   onLinkNfcTag,
   syncRoomCode,
   syncStatus,
+  autoConfirmNfc,
+  onUpdateAutoConfirmNfc,
 }) => {
   const [selectedMedId, setSelectedMedId] = useState<string>(medications[0]?.id || '');
   const [activeStep, setActiveStep] = useState<'scan' | 'confirm' | 'success'>('scan');
@@ -55,14 +59,13 @@ export const NfcModal: React.FC<NfcModalProps> = ({
   const [writeStatus, setWriteStatus] = useState<string | null>(null);
   const [loggedEvent, setLoggedEvent] = useState<DoseEvent | null>(null);
   const [undoSuccess, setUndoSuccess] = useState(false);
-  const [autoLogOnTap, setAutoLogOnTap] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('hv_auto_confirm_nfc');
-      return saved === null ? true : saved === 'true';
-    } catch {
-      return true;
+  const [autoLogOnTap, setAutoLogOnTap] = useState<boolean>(autoConfirmNfc ?? true);
+
+  React.useEffect(() => {
+    if (typeof autoConfirmNfc === 'boolean') {
+      setAutoLogOnTap(autoConfirmNfc);
     }
-  });
+  }, [autoConfirmNfc]);
 
   if (!isOpen) return null;
 
@@ -73,11 +76,7 @@ export const NfcModal: React.FC<NfcModalProps> = ({
   const toggleAutoLog = () => {
     const next = !autoLogOnTap;
     setAutoLogOnTap(next);
-    try {
-      localStorage.setItem('hv_auto_confirm_nfc', String(next));
-    } catch {
-      // Ignore storage error
-    }
+    onUpdateAutoConfirmNfc?.(next);
   };
 
   const confirmDoseForMed = async (med: Medication) => {

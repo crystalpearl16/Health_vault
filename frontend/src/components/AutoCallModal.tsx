@@ -17,6 +17,7 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { CaregiverConfig, Medication } from '../types';
+import { getAuthHeaders } from '../utils/vaultApi';
 
 interface AutoCallModalProps {
   isOpen: boolean;
@@ -38,12 +39,12 @@ export const AutoCallModal: React.FC<AutoCallModalProps> = ({
   onOpenCaregiver,
   medications,
   caregiver,
-  userName = 'Ananya',
+  userName = 'User',
   initialRecipient = null,
 }) => {
   const [recipient, setRecipient] = useState<'user' | 'caregiver' | null>(initialRecipient);
-  const [userMobile, setUserMobile] = useState('+91 98765 43210');
-  const [caregiverMobile, setCaregiverMobile] = useState(caregiver?.phone || '+91 98765 12345');
+  const [userMobile, setUserMobile] = useState('');
+  const [caregiverMobile, setCaregiverMobile] = useState(caregiver?.phone || '');
   const [activeNumber, setActiveNumber] = useState('');
   const [callState, setCallState] = useState<'select' | 'ringing' | 'connected' | 'ended'>('select');
   const [secondsElapsed, setSecondsElapsed] = useState(0);
@@ -56,7 +57,7 @@ export const AutoCallModal: React.FC<AutoCallModalProps> = ({
   const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const nextMedName = medications[0]?.name || 'your scheduled medication';
-  const caregiverName = caregiver?.name || 'Rohan Sharma';
+  const caregiverName = caregiver?.name || 'Caregiver';
 
   useEffect(() => {
     if (caregiver?.phone) {
@@ -182,7 +183,10 @@ export const AutoCallModal: React.FC<AutoCallModalProps> = ({
       // Log automated call to backend
       fetch('/api/caregiver/auto-call', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({
           phoneNumber: rawNum,
           recipientType: target,

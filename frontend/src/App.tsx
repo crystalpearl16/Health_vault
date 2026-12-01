@@ -10,10 +10,15 @@ import {
   ConsultationBooking,
   RecordSharingConsent,
   StockAdjustment,
-  DailyIssueLog
+  DailyIssueLog,
+  HealthTrackerConnection,
+  BiometricTelemetry,
+  PersistedChatMessage,
+  UserPreferences,
+  MedicalDocumentMeta
 } from './types';
 import { Sidebar, NavItemKey } from './components/Sidebar';
-import { Header } from './components/Header';
+import { Header, AutoSaveStatus } from './components/Header';
 import { OnboardingModal } from './components/OnboardingModal';
 import { NfcModal } from './components/NfcModal';
 import { AutoCallModal } from './components/AutoCallModal';
@@ -31,6 +36,12 @@ import {
   logoutCurrentDevice,
   sendAuthHeartbeat,
 } from './utils/authApi';
+import {
+  fetchFullVaultFromServer,
+  getAuthHeaders,
+  listUserDocuments,
+  saveFullVaultToServer,
+} from './utils/vaultApi';
 import {
   SyncConnectionState,
   SyncEventMetadata,
@@ -73,6 +84,7 @@ export const App: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [authLoading, setAuthLoading] = useState(true);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [initialPairCode, setInitialPairCode] = useState<string | null>(null);
   const [activeDevices, setActiveDevices] = useState<ActiveDeviceSession[]>([]);
   const [nfcNotification, setNfcNotification] = useState<NfcNotificationPayload | null>(null);
 
@@ -103,18 +115,49 @@ export const App: React.FC = () => {
   const [consultations, setConsultations] = useState<ConsultationBooking[]>([]);
   const [sharingConsents, setSharingConsents] = useState<RecordSharingConsent[]>([]);
   const [dailyIssues, setDailyIssues] = useState<DailyIssueLog[]>([]);
+  const [healthTrackers, setHealthTrackers] = useState<HealthTrackerConnection[] | null>(null);
+  const [biometrics, setBiometrics] = useState<BiometricTelemetry | null>(null);
+  const [chatHistory, setChatHistory] = useState<PersistedChatMessage[]>([]);
+  const [preferences, setPreferences] = useState<UserPreferences>({});
+  const [documents, setDocuments] = useState<MedicalDocumentMeta[]>([]);
+
+  // Automatic save state & retry queue
+  const [saveStatus, setSaveStatus] = useState<AutoSaveStatus>('saved');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const pendingSaveEventRef = useRef<any>(null);
+  const retryTimerRef = useRef<number | null>(null);
+
+  const refreshDocumentsList = async () => {
+    const docs = await listUserDocuments();
+    setDocuments(docs);
+  };
 
   // Load state from Dexie.js
   const refreshLocalState = async () => {
     try {
-      const users = await db.userProfile.toArray();
-      const meds = await db.medications.toArray();
-      const doses = await db.doseEvents.toArray();
-      const caregivers = await db.caregiver.toArray();
-      const escalations = await db.escalationEvents.toArray();
-      const consults = await db.consultations.toArray();
-      const consents = await db.recordSharingConsents.toArray();
-      const issues = await db.dailyIssues.toArray();
+      const [
+        users,
+        meds,
+        doses,
+        caregivers,
+        escalations,
+        consults,
+        consents,
+        issues,
+        chatRows,
+        kvRows,
+      ] = await Promise.all([
+        db.userProfile.toArray(),
+        db.medications.toArray(),
+        db.doseEvents.toArray(),
+        db.caregiver.toArray(),
+        db.escalationEvents.toArray(),
+        db.consultations.toArray(),
+        db.recordSharingConsents.toArray(),
+        db.dailyIssues.toArray(),
+        db.chatHistory.toArray(),
+        db.appKv.toArray(),
+      ]);
 
       if (users.length > 0) {
         setUser(users[0]);
@@ -124,6 +167,7 @@ export const App: React.FC = () => {
         setIsOnboardingOpen(true);
       }
 
+      const kvMap = new Map(kvRows.map((r) => [r.key, r.value]));
       setMedications(meds);
       setDoseEvents(doses);
       setCaregiver(caregivers[0] || null);
@@ -131,6 +175,10 @@ export const App: React.FC = () => {
       setConsultations(consults);
       setSharingConsents(consents);
       setDailyIssues(issues.sort((a, b) => b.loggedAt.localeCompare(a.loggedAt)));
+      setChatHistory(chatRows);
+      setHealthTrackers(kvMap.get('healthTrackers') ?? null);
+      setBiometrics(kvMap.get('biometrics') ?? null);
+      setPreferences(kvMap.get('preferences') ?? {});
     } catch (err) {
       console.error('Failed to load state from Dexie:', err);
     } finally {
@@ -144,13 +192,47 @@ export const App: React.FC = () => {
       timestamp?: string;
     }
   ) => {
-    const res = await pushSyncRoom(syncRoomRef.current, event);
+    if (retryTimerRef.current) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+
+    setSaveStatus('saving');
+    setSaveError(null);
+
+    const res = await saveFullVaultToServer(event);
     if (res.success && typeof res.version === 'number') {
+      pendingSaveEventRef.current = null;
+      setSaveStatus('saved');
+      setSaveError(null);
       setSyncVersion(res.version);
       setLastSyncedAt(res.updatedAt || new Date().toISOString());
       setSyncStatus('connected');
+    } else {
+      // Retain pending save and schedule automatic retry
+      pendingSaveEventRef.current = event || { type: 'state_sync' };
+      setSaveStatus('error');
+      setSaveError(res.error || 'Network error while saving');
+      retryTimerRef.current = window.setTimeout(() => {
+        if (pendingSaveEventRef.current && getStoredAuthToken()) {
+          pushCurrentState(pendingSaveEventRef.current);
+        }
+      }, 4000);
     }
   };
+
+  useEffect(() => {
+    const handleOnline = () => {
+      if (pendingSaveEventRef.current && getStoredAuthToken()) {
+        pushCurrentState(pendingSaveEventRef.current);
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    };
+  }, []);
 
   const hydrateRoomForUser = async (
     account: AuthUser,
@@ -164,37 +246,55 @@ export const App: React.FC = () => {
     syncRoomRef.current = targetCode;
     setSyncRoomCode(targetCode);
 
-    const remote = await pullSyncRoom(targetCode);
-    if (remote) {
+    // 1. Primary source of truth: fetch permanent relational vault from backend DB
+    const serverVault = await fetchFullVaultFromServer();
+    if (serverVault) {
       setSyncStatus('connected');
-      if (remote.exists && remote.snapshot) {
-        const localSnap = await exportDbSnapshot();
-        const shouldPull =
-          options.forceAccountRoomPull ||
-          Boolean(options.urlSyncCode) ||
-          !hasMeaningfulLocalData(localSnap) ||
-          remote.version > getStoredSyncVersion();
+      setDocuments(serverVault.documents || []);
 
-        if (shouldPull) {
+      if (serverVault.exists) {
+        const hasServerProfile =
+          Array.isArray(serverVault.snapshot.userProfile) &&
+          serverVault.snapshot.userProfile.length > 0;
+
+        await importDbSnapshot({
+          ...serverVault.snapshot,
+          userProfile: hasServerProfile
+            ? serverVault.snapshot.userProfile
+            : [
+                {
+                  id: account.id,
+                  fullName: account.fullName,
+                  age: 30,
+                  emergencyContact: '',
+                  createdAt: account.createdAt || new Date().toISOString(),
+                  onboarded: true,
+                },
+              ],
+        });
+        setStoredSyncVersion(serverVault.version);
+        setSyncVersion(serverVault.version);
+        setLastSyncedAt(serverVault.updatedAt || new Date().toISOString());
+        setLastSyncNote(`Restored permanent HealthVault for ${account.email}`);
+        setSaveStatus('saved');
+      } else {
+        // Check legacy sync room before creating initial profile
+        const remote = await pullSyncRoom(targetCode);
+        if (remote?.exists && remote.snapshot) {
           await importDbSnapshot(remote.snapshot);
           setStoredSyncVersion(remote.version);
           setSyncVersion(remote.version);
           setLastSyncedAt(remote.updatedAt || new Date().toISOString());
-          setLastSyncNote(`Synced ${account.email} (${targetCode})`);
-        }
-      } else if (!remote.exists) {
-        if (options.forceAccountRoomPull) {
-          // Brand new account or clean sign-in with no server snapshot yet:
-          // clear any previous account's local records and initialize profile from authUser
+          await saveFullVaultToServer({ type: 'state_sync' });
+          setSaveStatus('saved');
+        } else if (options.forceAccountRoomPull) {
+          // Brand-new account: clear previous local cache and initialize permanent profile
           await clearLocalVaultData();
           const initialProfile: UserProfile = {
             id: account.id,
             fullName: account.fullName,
             age: 30,
-            emergencyContact: 'Not configured',
-            profilePhoto:
-              account.avatarUrl ||
-              'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80',
+            emergencyContact: '',
             createdAt: new Date().toISOString(),
             onboarded: true,
           };
@@ -223,11 +323,22 @@ export const App: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    // Flush any unsaved mutations to permanent DB before clearing local device cache
+    if (pendingSaveEventRef.current) {
+      await pushCurrentState(pendingSaveEventRef.current);
+    }
+    if (retryTimerRef.current) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    pendingSaveEventRef.current = null;
+
     await logoutCurrentDevice();
     clearStoredAuthSession();
     clearSyncStorage();
     await clearLocalVaultData();
     setAuthUser(null);
+    setInitialPairCode(null);
     setActiveDevices([]);
     setUser(null);
     setMedications([]);
@@ -237,9 +348,16 @@ export const App: React.FC = () => {
     setConsultations([]);
     setSharingConsents([]);
     setDailyIssues([]);
+    setHealthTrackers(null);
+    setBiometrics(null);
+    setChatHistory([]);
+    setPreferences({});
+    setDocuments([]);
     setSyncVersion(0);
     setLastSyncedAt(null);
     setLastSyncNote(null);
+    setSaveStatus('saved');
+    setSaveError(null);
     setIsOnboardingOpen(false);
   };
 
@@ -249,10 +367,16 @@ export const App: React.FC = () => {
     const bootstrap = async () => {
       const params = new URLSearchParams(window.location.search);
       const urlSyncCode = params.get('sync');
+      const urlPairCode = params.get('pair');
       const urlNfcTap = params.get('nfcTap');
 
-      if (urlSyncCode || urlNfcTap) {
+      if (urlPairCode && !cancelled) {
+        setInitialPairCode(urlPairCode.trim());
+      }
+
+      if (urlSyncCode || urlPairCode || urlNfcTap) {
         params.delete('sync');
+        params.delete('pair');
         params.delete('nfcTap');
         const nextQs = params.toString();
         const cleanUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}${window.location.hash}`;
@@ -595,7 +719,10 @@ export const App: React.FC = () => {
     try {
       await fetch('/api/caregiver/escalate-simulate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({
           medicationId: eventData.medicationId,
           medicationName: eventData.medicationName,
@@ -652,7 +779,10 @@ export const App: React.FC = () => {
     try {
       await fetch('/api/consultations/book', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify(booking)
       });
     } catch (e) {
@@ -802,7 +932,7 @@ export const App: React.FC = () => {
   }
 
   if (!authUser) {
-    return <LoginPage onAuthSuccess={handleAuthSuccess} />;
+    return <LoginPage onAuthSuccess={handleAuthSuccess} initialPairCode={initialPairCode} />;
   }
 
   return (
@@ -829,6 +959,9 @@ export const App: React.FC = () => {
           onOpenSyncModal={() => setSyncModalOpen(true)}
           syncRoomCode={syncRoomCode}
           syncStatus={syncStatus}
+          saveStatus={saveStatus}
+          saveError={saveError}
+          onRetrySave={() => pushCurrentState(pendingSaveEventRef.current || { type: 'state_sync' })}
           onOpenAutoCall={() => setAutoCallModalOpen(true)}
           onLoadDemoData={handleLoadDemoData}
           onResetData={handleResetData}
@@ -894,13 +1027,32 @@ export const App: React.FC = () => {
           {activeTab === 'trackers' && (
             <HealthTrackersView
               medications={medications}
-              userName={user?.fullName?.split(' ')[0] || 'Ananya'}
+              userName={user?.fullName?.split(' ')[0] || authUser?.fullName?.split(' ')[0] || 'you'}
+              persistedTrackers={healthTrackers}
+              persistedBiometrics={biometrics}
+              onUpdateTrackers={async (nextTrackers) => {
+                await db.appKv.put({ key: 'healthTrackers', value: nextTrackers });
+                await refreshLocalState();
+                await pushCurrentState({ type: 'state_sync' });
+              }}
+              onUpdateBiometrics={async (nextBiometrics) => {
+                await db.appKv.put({ key: 'biometrics', value: nextBiometrics });
+                await refreshLocalState();
+                await pushCurrentState({ type: 'state_sync' });
+              }}
             />
           )}
 
           {activeTab === 'chatbot' && (
             <SymptomChatbotView
               dailyIssues={dailyIssues}
+              persistedMessages={chatHistory}
+              onUpdateChatHistory={async (nextMessages) => {
+                await db.chatHistory.clear();
+                if (nextMessages.length) await db.chatHistory.bulkPut(nextMessages);
+                setChatHistory(nextMessages);
+                await pushCurrentState({ type: 'state_sync' });
+              }}
               onAddIssue={handleAddDailyIssue}
               onToggleDiscussed={handleToggleDailyIssue}
               onDeleteIssue={handleDeleteDailyIssue}
@@ -938,6 +1090,8 @@ export const App: React.FC = () => {
               caregiver={caregiver}
               consultations={consultations}
               sharingConsents={sharingConsents}
+              documents={documents}
+              onRefreshDocuments={refreshDocumentsList}
               onRevokeConsent={handleRevokeConsent}
               onRestoreVaultData={handleRestoreVaultData}
             />
@@ -946,6 +1100,7 @@ export const App: React.FC = () => {
           {activeTab === 'settings' && (
             <SettingsView
               user={user}
+              authUser={authUser}
               onUpdateProfile={async (u) => {
                 await db.userProfile.put(u);
                 await refreshLocalState();
@@ -971,6 +1126,13 @@ export const App: React.FC = () => {
         onLinkNfcTag={handleLinkNfcTag}
         syncRoomCode={syncRoomCode}
         syncStatus={syncStatus}
+        autoConfirmNfc={preferences.autoConfirmNfc}
+        onUpdateAutoConfirmNfc={async (enabled) => {
+          const nextPrefs = { ...preferences, autoConfirmNfc: enabled };
+          await db.appKv.put({ key: 'preferences', value: nextPrefs });
+          setPreferences(nextPrefs);
+          await pushCurrentState({ type: 'state_sync' });
+        }}
       />
 
       {/* Cross-Device Phone <-> Mac Sync Modal */}

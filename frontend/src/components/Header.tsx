@@ -11,13 +11,18 @@ import {
   ChevronDown,
   PhoneCall,
   Smartphone,
-  LogOut
+  LogOut,
+  User,
+  Check,
+  RefreshCw
 } from 'lucide-react';
 import { UserProfile, Medication, DoseEvent } from '../types';
 import { computeStockAnalysis } from '../utils/stockEngine';
 import { DemoProfileType } from '../db/demoData';
 import { SyncConnectionState } from '../utils/syncEngine';
 import { ActiveDeviceSession, AuthUser } from '../utils/authApi';
+
+export type AutoSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 interface HeaderProps {
   user: UserProfile | null;
@@ -30,6 +35,9 @@ interface HeaderProps {
   onOpenSyncModal: () => void;
   syncRoomCode: string;
   syncStatus: SyncConnectionState;
+  saveStatus?: AutoSaveStatus;
+  saveError?: string | null;
+  onRetrySave?: () => void;
   onOpenAutoCall: () => void;
   onLoadDemoData: (profileType?: DemoProfileType) => Promise<void>;
   onResetData: () => Promise<void>;
@@ -47,6 +55,9 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSyncModal,
   syncRoomCode,
   syncStatus,
+  saveStatus = 'saved',
+  saveError = null,
+  onRetrySave,
   onOpenAutoCall,
   onLoadDemoData,
   onResetData,
@@ -114,6 +125,37 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right actions */}
       <div className="flex items-center space-x-2 sm:space-x-3">
+        {/* Automatic Saving Status Indicator */}
+        {saveStatus === 'saving' && (
+          <span
+            className="hidden sm:inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold"
+            aria-live="polite"
+          >
+            <RefreshCw className="w-3 h-3 animate-spin text-amber-700" />
+            <span>Saving...</span>
+          </span>
+        )}
+        {saveStatus === 'saved' && (
+          <span
+            className="hidden sm:inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50/70 border border-emerald-200/70 text-emerald-900 text-[11px] font-semibold"
+            aria-live="polite"
+          >
+            <Check className="w-3 h-3 text-emerald-700" />
+            <span>All changes saved</span>
+          </span>
+        )}
+        {saveStatus === 'error' && (
+          <button
+            type="button"
+            onClick={onRetrySave}
+            title={saveError || 'Failed to save changes to database. Click to retry.'}
+            className="inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-[11px] font-semibold hover:bg-rose-100 transition-colors"
+          >
+            <AlertTriangle className="w-3 h-3 text-rose-600" />
+            <span>Save error · Retry</span>
+          </button>
+        )}
+
         {/* Call Now Auto-Call Demo Button */}
         <button
           onClick={onOpenAutoCall}
@@ -287,21 +329,26 @@ export const Header: React.FC<HeaderProps> = ({
                 : 'hover:bg-charcoal-50 border-charcoal-100'
             }`}
           >
-            <img
-              src={user?.profilePhoto || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80'}
-              alt={user?.fullName || 'User'}
-              className={`w-7 h-7 rounded-lg object-cover border-2 ${
-                isRedProfile ? 'border-rose-500' : 'border-emerald-500'
+            <div
+              aria-hidden="true"
+              className={`w-7 h-7 rounded-full flex items-center justify-center border ${
+                isRedProfile
+                  ? 'bg-rose-100 text-rose-700 border-rose-300'
+                  : 'bg-charcoal-100 text-charcoal-700 border-charcoal-200'
               }`}
-            />
+            >
+              <User className="w-4 h-4" />
+            </div>
             <span className="hidden md:inline text-xs font-bold text-charcoal-900">
-              {user?.fullName || 'Ananya S.'}
+              {user?.fullName || authUser?.fullName || 'Account'}
             </span>
-            <span className={`hidden lg:inline text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
-              isRedProfile ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
-            }`}>
-              {isRedProfile ? 'Red' : 'Green'}
-            </span>
+            {user?.demoProfileType && (
+              <span className={`hidden lg:inline text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                isRedProfile ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
+              }`}>
+                {isRedProfile ? 'Red' : 'Green'}
+              </span>
+            )}
             <ChevronDown className="w-3.5 h-3.5 text-charcoal-400" />
           </button>
 
@@ -309,14 +356,16 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="absolute right-0 mt-2 w-60 bg-white rounded-2xl shadow-xl border border-charcoal-100 py-2 z-50">
               <div className="px-4 py-2 border-b border-charcoal-100">
                 <p className="text-xs font-bold text-charcoal-900 truncate">
-                  {user?.fullName || authUser?.fullName || 'Ananya Sharma'}
+                  {user?.fullName || authUser?.fullName || 'Account'}
                 </p>
                 {authUser?.email && (
                   <p className="text-[10px] text-charcoal-500 truncate">{authUser.email}</p>
                 )}
-                <p className={`text-[11px] font-semibold mt-0.5 ${isRedProfile ? 'text-rose-700' : 'text-emerald-700'}`}>
-                  {isRedProfile ? '● Red Profile · Missed Meds' : '● Green Profile · On-Time'}
-                </p>
+                {user?.demoProfileType && (
+                  <p className={`text-[11px] font-semibold mt-0.5 ${isRedProfile ? 'text-rose-700' : 'text-emerald-700'}`}>
+                    {isRedProfile ? '● Red Profile · Missed Meds' : '● Green Profile · On-Time'}
+                  </p>
+                )}
               </div>
               <button
                 onClick={() => {
