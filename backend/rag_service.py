@@ -47,10 +47,10 @@ _collection = _client.get_or_create_collection(
 )
 
 # Load embedding model if SentenceTransformer is available
+EMBED_MODEL_NAME = os.getenv("EMBED_MODEL", "all-MiniLM-L6-v2")
 _embedder = None
 if _has_st and SentenceTransformer is not None:
     try:
-        EMBED_MODEL_NAME = os.getenv("EMBED_MODEL", "all-MiniLM-L6-v2")
         _embedder = SentenceTransformer(EMBED_MODEL_NAME)
     except Exception:
         _embedder = None

@@ -1,0 +1,438 @@
+import { db } from '../db';
+import {
+  UserProfile,
+  Medication,
+  DoseEvent,
+  CaregiverConfig,
+  EscalationEvent,
+  ConsultationBooking,
+  RecordSharingConsent,
+  StockAdjustment,
+  DailyIssueLog,
+} from '../types';
+
+export interface SyncSnapshot {
+  userProfile: UserProfile[];
+  medications: Medication[];
+  doseEvents: DoseEvent[];
+  caregiver: CaregiverConfig[];
+  escalationEvents: EscalationEvent[];
+  consultations: ConsultationBooking[];
+  recordSharingConsents: RecordSharingConsent[];
+  stockAdjustments: StockAdjustment[];
+  dailyIssues: DailyIssueLog[];
+}
+
+export interface SyncEventMetadata {
+  eventId: string;
+  type: 'nfc_tap' | 'nfc_link' | 'dose_undo' | 'state_sync' | 'nfc_scan_detected';
+  deviceId?: string;
+  deviceLabel?: string;
+  doseEventId?: string;
+  medicationId?: string;
+  medicationName?: string;
+  dosageStrength?: string;
+  remainingStock?: number;
+  tagId?: string;
+  method?: 'nfc' | 'manual' | 'simulated';
+  timestamp: string;
+  syncedAt?: string;
+}
+
+export interface SyncRoomResponse {
+  exists: boolean;
+  changed: boolean;
+  roomCode: string;
+  version: number;
+  snapshot?: SyncSnapshot;
+  lastEvent?: SyncEventMetadata | null;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type SyncConnectionState = 'connected' | 'reconnecting' | 'offline';
+
+const STORAGE_DEVICE_ID = 'hv_sync_device_id';
+const STORAGE_ROOM_CODE = 'hv_sync_room_code';
+const STORAGE_SYNC_VERSION = 'hv_sync_version';
+
+const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+export function generateRoomCode(): string {
+  let part = '';
+  const bytes = new Uint8Array(4);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 4; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  for (let i = 0; i < 4; i++) {
+    part += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+  }
+  return `HV-${part}`;
+}
+
+export function normalizeRoomCode(raw: string): string {
+  return (raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+}
+
+export function getDeviceId(): string {
+  if (typeof localStorage === 'undefined') return 'dev-ephemeral';
+  let id = localStorage.getItem(STORAGE_DEVICE_ID);
+  if (!id) {
+    const rand =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    id = `dev-${rand}`;
+    localStorage.setItem(STORAGE_DEVICE_ID, id);
+  }
+  return id;
+}
+
+export function getDeviceLabel(): string {
+  if (typeof navigator === 'undefined') return 'Browser';
+  const ua = navigator.userAgent || '';
+  if (/Android/i.test(ua)) return 'Android Phone';
+  if (/iPhone/i.test(ua)) return 'iPhone';
+  if (/iPad/i.test(ua)) return 'iPad';
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'Mac';
+  if (/Windows/i.test(ua)) return 'Windows PC';
+  if (/Linux/i.test(ua)) return 'Linux Desktop';
+  return 'Web Browser';
+}
+
+export function getStoredRoomCode(): string {
+  if (typeof localStorage === 'undefined') return generateRoomCode();
+  let code = localStorage.getItem(STORAGE_ROOM_CODE);
+  if (!code || code.length < 3) {
+    code = generateRoomCode();
+    localStorage.setItem(STORAGE_ROOM_CODE, code);
+    localStorage.setItem(STORAGE_SYNC_VERSION, '0');
+  }
+  return code;
+}
+
+export function setStoredRoomCode(rawCode: string): string {
+  const normalized = normalizeRoomCode(rawCode);
+  if (typeof localStorage !== 'undefined' && normalized.length >= 3) {
+    localStorage.setItem(STORAGE_ROOM_CODE, normalized);
+    localStorage.setItem(STORAGE_SYNC_VERSION, '0');
+  }
+  return normalized;
+}
+
+export function getStoredSyncVersion(): number {
+  if (typeof localStorage === 'undefined') return 0;
+  const raw = Number(localStorage.getItem(STORAGE_SYNC_VERSION) || '0');
+  return Number.isFinite(raw) ? raw : 0;
+}
+
+export function setStoredSyncVersion(version: number): void {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(STORAGE_SYNC_VERSION, String(version));
+  }
+}
+
+export function hasMeaningfulLocalData(snapshot: SyncSnapshot): boolean {
+  return (
+    snapshot.userProfile.length > 0 ||
+    snapshot.medications.length > 0 ||
+    snapshot.doseEvents.length > 0
+  );
+}
+
+export async function exportDbSnapshot(): Promise<SyncSnapshot> {
+  const [
+    userProfile,
+    medications,
+    doseEvents,
+    caregiver,
+    escalationEvents,
+    consultations,
+    recordSharingConsents,
+    stockAdjustments,
+    dailyIssues,
+  ] = await Promise.all([
+    db.userProfile.toArray(),
+    db.medications.toArray(),
+    db.doseEvents.toArray(),
+    db.caregiver.toArray(),
+    db.escalationEvents.toArray(),
+    db.consultations.toArray(),
+    db.recordSharingConsents.toArray(),
+    db.stockAdjustments.toArray(),
+    db.dailyIssues.toArray(),
+  ]);
+
+  return {
+    userProfile,
+    medications,
+    doseEvents,
+    caregiver,
+    escalationEvents,
+    consultations,
+    recordSharingConsents,
+    stockAdjustments,
+    dailyIssues,
+  };
+}
+
+export async function importDbSnapshot(snapshot: Partial<SyncSnapshot>): Promise<void> {
+  await db.transaction(
+    'rw',
+    [
+      db.userProfile,
+      db.medications,
+      db.doseEvents,
+      db.caregiver,
+      db.escalationEvents,
+      db.consultations,
+      db.recordSharingConsents,
+      db.stockAdjustments,
+      db.dailyIssues,
+    ],
+    async () => {
+      if (Array.isArray(snapshot.userProfile)) {
+        await db.userProfile.clear();
+        if (snapshot.userProfile.length) await db.userProfile.bulkPut(snapshot.userProfile);
+      }
+      if (Array.isArray(snapshot.medications)) {
+        await db.medications.clear();
+        if (snapshot.medications.length) await db.medications.bulkPut(snapshot.medications);
+      }
+      if (Array.isArray(snapshot.doseEvents)) {
+        await db.doseEvents.clear();
+        if (snapshot.doseEvents.length) await db.doseEvents.bulkPut(snapshot.doseEvents);
+      }
+      if (Array.isArray(snapshot.caregiver)) {
+        await db.caregiver.clear();
+        if (snapshot.caregiver.length) await db.caregiver.bulkPut(snapshot.caregiver);
+      }
+      if (Array.isArray(snapshot.escalationEvents)) {
+        await db.escalationEvents.clear();
+        if (snapshot.escalationEvents.length) {
+          await db.escalationEvents.bulkPut(snapshot.escalationEvents);
+        }
+      }
+      if (Array.isArray(snapshot.consultations)) {
+        await db.consultations.clear();
+        if (snapshot.consultations.length) await db.consultations.bulkPut(snapshot.consultations);
+      }
+      if (Array.isArray(snapshot.recordSharingConsents)) {
+        await db.recordSharingConsents.clear();
+        if (snapshot.recordSharingConsents.length) {
+          await db.recordSharingConsents.bulkPut(snapshot.recordSharingConsents);
+        }
+      }
+      if (Array.isArray(snapshot.stockAdjustments)) {
+        await db.stockAdjustments.clear();
+        if (snapshot.stockAdjustments.length) {
+          await db.stockAdjustments.bulkPut(snapshot.stockAdjustments);
+        }
+      }
+      if (Array.isArray(snapshot.dailyIssues)) {
+        await db.dailyIssues.clear();
+        if (snapshot.dailyIssues.length) await db.dailyIssues.bulkPut(snapshot.dailyIssues);
+      }
+    }
+  );
+}
+
+export async function fetchSyncInfo(): Promise<{ localIp: string | null; lanIps: string[] }> {
+  try {
+    const res = await fetch('/api/sync/info');
+    if (!res.ok) return { localIp: null, lanIps: [] };
+    return await res.json();
+  } catch {
+    return { localIp: null, lanIps: [] };
+  }
+}
+
+export async function pullSyncRoom(
+  roomCode: string,
+  sinceVersion?: number
+): Promise<SyncRoomResponse | null> {
+  try {
+    const code = normalizeRoomCode(roomCode);
+    const qs = sinceVersion !== undefined ? `?sinceVersion=${sinceVersion}` : '';
+    const res = await fetch(`/api/sync/room/${encodeURIComponent(code)}${qs}`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function pushSyncRoom(
+  roomCode: string,
+  event?: Omit<SyncEventMetadata, 'eventId' | 'timestamp'> & {
+    eventId?: string;
+    timestamp?: string;
+  }
+): Promise<{ success: boolean; version?: number; updatedAt?: string }> {
+  try {
+    const code = normalizeRoomCode(roomCode);
+    const snapshot = await exportDbSnapshot();
+    const deviceId = getDeviceId();
+    const deviceLabel = getDeviceLabel();
+
+    const eventPayload: SyncEventMetadata = {
+      eventId: event?.eventId || `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      type: event?.type || 'state_sync',
+      deviceId,
+      deviceLabel,
+      timestamp: event?.timestamp || new Date().toISOString(),
+      ...event,
+    };
+
+    const res = await fetch(`/api/sync/room/${encodeURIComponent(code)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId,
+        deviceLabel,
+        snapshot,
+        event: eventPayload,
+      }),
+    });
+
+    if (!res.ok) return { success: false };
+    const data = await res.json();
+    if (typeof data.version === 'number') {
+      setStoredSyncVersion(data.version);
+    }
+    return {
+      success: !!data.success,
+      version: data.version,
+      updatedAt: data.updatedAt,
+    };
+  } catch {
+    return { success: false };
+  }
+}
+
+export interface SyncSubscriptionHandlers {
+  onUpdate: (data: SyncRoomResponse) => void;
+  onStatusChange?: (status: SyncConnectionState) => void;
+}
+
+export function subscribeSyncRoom(
+  roomCode: string,
+  handlers: SyncSubscriptionHandlers
+): () => void {
+  const code = normalizeRoomCode(roomCode);
+  const localDeviceId = getDeviceId();
+  let closed = false;
+  let sseHealthy = false;
+  let isServerless = false;
+  let eventSource: EventSource | null = null;
+  let lastSeenVersion = getStoredSyncVersion();
+  const seenEventIds = new Set<string>();
+
+  const deliverIfNew = (data: SyncRoomResponse | null) => {
+    if (!data || !data.exists || !data.changed || !data.snapshot) return;
+    if (data.version <= lastSeenVersion) return;
+
+    lastSeenVersion = data.version;
+    setStoredSyncVersion(data.version);
+
+    // Skip echoing our own device's mutations back into local state
+    if (data.updatedBy && data.updatedBy === localDeviceId) {
+      return;
+    }
+
+    const evtId = data.lastEvent?.eventId;
+    if (evtId) {
+      if (seenEventIds.has(evtId)) return;
+      seenEventIds.add(evtId);
+      if (seenEventIds.size > 50) {
+        const first = seenEventIds.values().next().value;
+        if (first) seenEventIds.delete(first);
+      }
+    }
+
+    handlers.onUpdate(data);
+  };
+
+  const connectSse = () => {
+    if (closed || typeof EventSource === 'undefined') return;
+    try {
+      eventSource = new EventSource(`/api/sync/room/${encodeURIComponent(code)}/stream`);
+
+      eventSource.addEventListener('connected', (evt: Event) => {
+        if (closed) return;
+        try {
+          const parsed = JSON.parse((evt as MessageEvent).data);
+          isServerless = Boolean(parsed?.serverless);
+        } catch {
+          // Ignore parse error
+        }
+        sseHealthy = !isServerless;
+        handlers.onStatusChange?.('connected');
+      });
+
+      eventSource.addEventListener('sync_update', (evt: Event) => {
+        if (closed) return;
+        try {
+          const parsed = JSON.parse((evt as MessageEvent).data);
+          deliverIfNew({
+            exists: true,
+            changed: true,
+            roomCode: parsed.roomCode || code,
+            version: parsed.version,
+            snapshot: parsed.snapshot,
+            lastEvent: parsed.lastEvent,
+            updatedAt: parsed.updatedAt,
+            updatedBy: parsed.updatedBy,
+          });
+        } catch {
+          // Ignore malformed event
+        }
+      });
+
+      eventSource.onerror = () => {
+        sseHealthy = false;
+        if (!closed) {
+          handlers.onStatusChange?.('reconnecting');
+        }
+      };
+    } catch {
+      sseHealthy = false;
+      handlers.onStatusChange?.('reconnecting');
+    }
+  };
+
+  connectSse();
+
+  // Safety-net incremental poller (works even if SSE is buffered on serverless/proxies)
+  let tick = 0;
+  const pollTimer = window.setInterval(async () => {
+    if (closed) return;
+    tick += 1;
+    // If SSE is open and healthy, poll every 6s as a backup; otherwise poll every 2s
+    if (sseHealthy && tick % 3 !== 0) return;
+
+    const data = await pullSyncRoom(code, lastSeenVersion);
+    if (data) {
+      if (!sseHealthy) {
+        handlers.onStatusChange?.('connected');
+      }
+      deliverIfNew(data);
+    } else if (!sseHealthy) {
+      handlers.onStatusChange?.('offline');
+    }
+  }, 2000);
+
+  return () => {
+    closed = true;
+    window.clearInterval(pollTimer);
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+  };
+}

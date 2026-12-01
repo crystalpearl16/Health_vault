@@ -9,11 +9,13 @@ import {
   Clock,
   ShieldCheck,
   ChevronDown,
-  PhoneCall
+  PhoneCall,
+  Smartphone
 } from 'lucide-react';
 import { UserProfile, Medication, DoseEvent } from '../types';
 import { computeStockAnalysis } from '../utils/stockEngine';
 import { DemoProfileType } from '../db/demoData';
+import { SyncConnectionState } from '../utils/syncEngine';
 
 interface HeaderProps {
   user: UserProfile | null;
@@ -21,6 +23,9 @@ interface HeaderProps {
   doseEvents: DoseEvent[];
   onOpenMobileMenu: () => void;
   onOpenNfcModal: () => void;
+  onOpenSyncModal: () => void;
+  syncRoomCode: string;
+  syncStatus: SyncConnectionState;
   onOpenAutoCall: () => void;
   onLoadDemoData: (profileType?: DemoProfileType) => Promise<void>;
   onResetData: () => Promise<void>;
@@ -32,6 +37,9 @@ export const Header: React.FC<HeaderProps> = ({
   medications,
   onOpenMobileMenu,
   onOpenNfcModal,
+  onOpenSyncModal,
+  syncRoomCode,
+  syncStatus,
   onOpenAutoCall,
   onLoadDemoData,
   onResetData,
@@ -106,6 +114,32 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <PhoneCall className="w-3.5 h-3.5 animate-pulse" />
           <span>Call Now</span>
+        </button>
+
+        {/* Phone <-> Mac Sync Pill */}
+        <button
+          onClick={onOpenSyncModal}
+          className={`flex items-center space-x-1.5 px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-semibold transition-all shadow-xs ${
+            syncStatus === 'connected'
+              ? 'bg-emerald-50/80 text-emerald-900 hover:bg-emerald-100 border-emerald-200/80'
+              : syncStatus === 'reconnecting'
+              ? 'bg-amber-50 text-amber-900 hover:bg-amber-100 border-amber-200'
+              : 'bg-charcoal-50 text-charcoal-700 hover:bg-charcoal-100 border-charcoal-200'
+          }`}
+          title={`Sync Phone & Mac (${syncRoomCode})`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              syncStatus === 'connected'
+                ? 'bg-emerald-500 animate-pulse'
+                : syncStatus === 'reconnecting'
+                ? 'bg-amber-500 animate-pulse'
+                : 'bg-charcoal-400'
+            }`}
+          />
+          <Smartphone className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline font-mono">{syncRoomCode}</span>
+          <span className="hidden sm:inline lg:hidden">Sync</span>
         </button>
 
         {/* NFC Action Button */}

@@ -8,6 +8,10 @@ export function isWebNfcSupported(): boolean {
   return typeof window !== 'undefined' && 'NDEFReader' in window;
 }
 
+export function isSecureContextForNfc(): boolean {
+  return typeof window !== 'undefined' ? window.isSecureContext : false;
+}
+
 export function generateNfcTagUuid(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
     return crypto.randomUUID();

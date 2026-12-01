@@ -17,6 +17,7 @@ export interface NfcNotificationPayload {
   remainingStock?: number;
   timestamp: string;
   method: 'nfc' | 'manual' | 'simulated';
+  syncedFrom?: string;
 }
 
 interface NfcTapNotificationProps {
@@ -110,7 +111,7 @@ export const NfcTapNotification: React.FC<NfcTapNotificationProps> = ({
             <Radio className="w-3.5 h-3.5 text-emerald-700 animate-pulse" />
             <span>NFC Tap Verified</span>
             <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-200/70 text-emerald-900 font-mono font-medium">
-              Hardware Linked
+              {notification.syncedFrom ? `Synced from ${notification.syncedFrom}` : 'Hardware Linked'}
             </span>
           </div>
 

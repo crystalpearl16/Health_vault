@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { db } from './db';
 import { seedDemoData, resetDatabase, DemoProfileType } from './db/demoData';
 import {
@@ -18,7 +18,24 @@ import { OnboardingModal } from './components/OnboardingModal';
 import { NfcModal } from './components/NfcModal';
 import { AutoCallModal } from './components/AutoCallModal';
 import { NfcTapNotification, NfcNotificationPayload } from './components/NfcTapNotification';
+import { SyncDevicesModal } from './components/SyncDevicesModal';
 import { playNfcTapChime } from './utils/sound';
+import {
+  SyncConnectionState,
+  SyncEventMetadata,
+  exportDbSnapshot,
+  generateRoomCode,
+  getStoredRoomCode,
+  getStoredSyncVersion,
+  hasMeaningfulLocalData,
+  importDbSnapshot,
+  normalizeRoomCode,
+  pullSyncRoom,
+  pushSyncRoom,
+  setStoredRoomCode,
+  setStoredSyncVersion,
+  subscribeSyncRoom,
+} from './utils/syncEngine';
 
 // Views
 import { OverviewView } from './views/OverviewView';
@@ -42,6 +59,24 @@ export const App: React.FC = () => {
   const [addMedModalOpen, setAddMedModalOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [nfcNotification, setNfcNotification] = useState<NfcNotificationPayload | null>(null);
+
+  // Cross-device sync state (Phone <-> Mac)
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [syncRoomCode, setSyncRoomCode] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const paramCode = new URLSearchParams(window.location.search).get('sync');
+      if (paramCode && normalizeRoomCode(paramCode).length >= 3) {
+        return setStoredRoomCode(paramCode);
+      }
+    }
+    return getStoredRoomCode();
+  });
+  const [syncStatus, setSyncStatus] = useState<SyncConnectionState>('reconnecting');
+  const [syncVersion, setSyncVersion] = useState<number>(() => getStoredSyncVersion());
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [lastSyncNote, setLastSyncNote] = useState<string | null>(null);
+  const syncRoomRef = useRef<string>(syncRoomCode);
+  syncRoomRef.current = syncRoomCode;
 
   // Database states
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -87,21 +122,154 @@ export const App: React.FC = () => {
     }
   };
 
+  const pushCurrentState = async (
+    event?: Omit<SyncEventMetadata, 'eventId' | 'timestamp'> & {
+      eventId?: string;
+      timestamp?: string;
+    }
+  ) => {
+    const res = await pushSyncRoom(syncRoomRef.current, event);
+    if (res.success && typeof res.version === 'number') {
+      setSyncVersion(res.version);
+      setLastSyncedAt(res.updatedAt || new Date().toISOString());
+      setSyncStatus('connected');
+    }
+  };
+
   useEffect(() => {
-    refreshLocalState();
+    let cancelled = false;
+
+    const bootstrap = async () => {
+      const params = new URLSearchParams(window.location.search);
+      const urlSyncCode = params.get('sync');
+      const urlNfcTap = params.get('nfcTap');
+      let activeCode = syncRoomRef.current;
+
+      if (urlSyncCode && normalizeRoomCode(urlSyncCode).length >= 3) {
+        activeCode = setStoredRoomCode(urlSyncCode);
+        syncRoomRef.current = activeCode;
+        setSyncRoomCode(activeCode);
+      }
+
+      if (urlSyncCode || urlNfcTap) {
+        params.delete('sync');
+        params.delete('nfcTap');
+        const nextQs = params.toString();
+        const cleanUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+
+      const remote = await pullSyncRoom(activeCode);
+      if (!cancelled && remote) {
+        setSyncStatus('connected');
+        if (remote.exists && remote.snapshot) {
+          const localSnap = await exportDbSnapshot();
+          const shouldPull =
+            Boolean(urlSyncCode) ||
+            !hasMeaningfulLocalData(localSnap) ||
+            remote.version > getStoredSyncVersion();
+
+          if (shouldPull) {
+            await importDbSnapshot(remote.snapshot);
+            setStoredSyncVersion(remote.version);
+            setSyncVersion(remote.version);
+            setLastSyncedAt(remote.updatedAt || new Date().toISOString());
+          }
+        } else if (!remote.exists) {
+          const localSnap = await exportDbSnapshot();
+          if (hasMeaningfulLocalData(localSnap)) {
+            await pushCurrentState({ type: 'state_sync' });
+          }
+        }
+      } else if (!cancelled) {
+        setSyncStatus('offline');
+      }
+
+      if (!cancelled) {
+        await refreshLocalState();
+      }
+
+      // Optional URL-based NFC tag tap (?nfcTap=<tagId>) for NDEF URL tags
+      if (!cancelled && urlNfcTap) {
+        const meds = await db.medications.toArray();
+        const cleanTap = urlNfcTap.replace(/[:-]/g, '').toLowerCase();
+        const matched = meds.find(m =>
+          m.nfcTagId &&
+          (m.nfcTagId.toLowerCase() === urlNfcTap.toLowerCase() ||
+            m.nfcTagId.replace(/[:-]/g, '').toLowerCase() === cleanTap)
+        );
+        if (matched) {
+          await handleConfirmDose(matched.id, 'nfc', new Date().toISOString());
+        } else {
+          setNfcModalOpen(true);
+        }
+      }
+    };
+
+    bootstrap();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  // Subscribe to live cross-device updates for the active sync room
+  useEffect(() => {
+    const unsubscribe = subscribeSyncRoom(syncRoomCode, {
+      onStatusChange: (status) => {
+        setSyncStatus(status);
+      },
+      onUpdate: async (data) => {
+        if (!data.snapshot) return;
+        await importDbSnapshot(data.snapshot);
+        await refreshLocalState();
+        setSyncVersion(data.version);
+        setLastSyncedAt(data.updatedAt || new Date().toISOString());
+        setSyncStatus('connected');
+
+        const evt = data.lastEvent;
+        if (evt?.type === 'nfc_tap') {
+          playNfcTapChime();
+          const sourceDevice = evt.deviceLabel || 'Phone';
+          setLastSyncNote(`NFC Tap synced from ${sourceDevice}: ${evt.medicationName || 'Medication'}`);
+          setNfcNotification({
+            doseEventId: evt.doseEventId || `dose-sync-${Date.now()}`,
+            medicationName: evt.medicationName || 'Medication',
+            dosageStrength: evt.dosageStrength,
+            remainingStock: evt.remainingStock,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            method: 'nfc',
+            syncedFrom: sourceDevice,
+          });
+        } else if (evt?.type === 'nfc_link') {
+          setLastSyncNote(`NFC card linked on ${evt.deviceLabel || 'Phone'} for ${evt.medicationName || 'medication'}`);
+        } else if (evt?.type === 'dose_undo') {
+          setLastSyncNote(`Dose log undone on ${evt.deviceLabel || 'paired device'}`);
+          setNfcNotification(prev => (prev && evt.doseEventId && prev.doseEventId === evt.doseEventId ? null : prev));
+        } else {
+          setLastSyncNote(`Account synced from ${evt?.deviceLabel || 'paired device'}`);
+        }
+      },
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [syncRoomCode]);
 
   // Demo seed handler
   const handleLoadDemoData = async (profileType: DemoProfileType = 'green') => {
     await seedDemoData(true, profileType);
     await refreshLocalState();
     setIsOnboardingOpen(false);
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   // Reset database handler
   const handleResetData = async () => {
     await resetDatabase();
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   // Onboarding completion handler
@@ -110,6 +278,7 @@ export const App: React.FC = () => {
     await db.caregiver.put(newCaregiver);
     await refreshLocalState();
     setIsOnboardingOpen(false);
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   // Medication handlers
@@ -122,6 +291,7 @@ export const App: React.FC = () => {
     };
     await db.medications.put(newMed);
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync', medicationId: newMed.id, medicationName: newMed.name });
   };
 
   const handleUpdateMedication = async (med: Medication) => {
@@ -130,11 +300,13 @@ export const App: React.FC = () => {
       updatedAt: new Date().toISOString()
     });
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync', medicationId: med.id, medicationName: med.name });
   };
 
   const handleDeleteMedication = async (id: string) => {
     await db.medications.delete(id);
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync', medicationId: id });
   };
 
   const handleLinkNfcTag = async (medicationId: string, nfcTagId: string) => {
@@ -142,12 +314,19 @@ export const App: React.FC = () => {
       nfcTagId,
       updatedAt: new Date().toISOString()
     });
+    const med = medications.find(m => m.id === medicationId) || (await db.medications.get(medicationId));
     await refreshLocalState();
+    await pushCurrentState({
+      type: 'nfc_link',
+      medicationId,
+      medicationName: med?.name,
+      tagId: nfcTagId,
+    });
   };
 
   // Dose Confirmation Handler (Decrements stock & logs event)
   const handleConfirmDose = async (medicationId: string, method: 'nfc' | 'manual', scheduledTime?: string): Promise<DoseEvent> => {
-    const med = medications.find(m => m.id === medicationId);
+    const med = medications.find(m => m.id === medicationId) || (await db.medications.get(medicationId));
     const nowIso = new Date().toISOString();
     const sched = scheduledTime || nowIso;
 
@@ -203,6 +382,16 @@ export const App: React.FC = () => {
       });
     }
 
+    await pushCurrentState({
+      type: method === 'nfc' ? 'nfc_tap' : 'state_sync',
+      doseEventId: newEvent.id,
+      medicationId,
+      medicationName: med?.name || 'Medication',
+      dosageStrength: med?.dosageStrength,
+      remainingStock: finalStock,
+      method,
+    });
+
     return newEvent;
   };
 
@@ -237,6 +426,12 @@ export const App: React.FC = () => {
     }
 
     await refreshLocalState();
+    await pushCurrentState({
+      type: 'dose_undo',
+      doseEventId,
+      medicationId: event.medicationId,
+      medicationName: event.medicationName,
+    });
   };
 
   // Manual Stock Update Handler
@@ -262,12 +457,14 @@ export const App: React.FC = () => {
     };
     await db.stockAdjustments.put(adj);
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync', medicationId, medicationName: med.name });
   };
 
   // Caregiver update
   const handleUpdateCaregiver = async (cfg: CaregiverConfig) => {
     await db.caregiver.put(cfg);
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   // Caregiver escalation event trigger
@@ -300,12 +497,14 @@ export const App: React.FC = () => {
     }
 
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   // Cancel escalation event
   const handleCancelEscalationEvent = async (id: string) => {
     await db.escalationEvents.update(id, { status: 'cancelled' });
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   // Teleconsultation booking
@@ -346,12 +545,14 @@ export const App: React.FC = () => {
     }
 
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   // Revoke sharing consent
   const handleRevokeConsent = async (consentId: string) => {
     await db.recordSharingConsents.delete(consentId);
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   // Daily Issue Journal handlers
@@ -363,16 +564,19 @@ export const App: React.FC = () => {
     };
     await db.dailyIssues.put(newIssue);
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   const handleToggleDailyIssue = async (id: string, discussed: boolean) => {
     await db.dailyIssues.update(id, { discussedWithDoctor: discussed });
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   const handleDeleteDailyIssue = async (id: string) => {
     await db.dailyIssues.delete(id);
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
   };
 
   // Restore Decrypted Vault
@@ -395,6 +599,76 @@ export const App: React.FC = () => {
       if (vault.sharingConsents?.length) await db.recordSharingConsents.bulkPut(vault.sharingConsents);
     });
     await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
+  };
+
+  // Sync modal handlers
+  const handleJoinSyncRoom = async (rawCode: string): Promise<{ ok: boolean; message: string }> => {
+    const code = normalizeRoomCode(rawCode);
+    const remote = await pullSyncRoom(code);
+    if (!remote) {
+      setSyncStatus('offline');
+      return {
+        ok: false,
+        message: 'Unable to reach sync backend. Check that FastAPI is running or network is online.',
+      };
+    }
+
+    setStoredRoomCode(code);
+    syncRoomRef.current = code;
+    setSyncRoomCode(code);
+    setSyncStatus('connected');
+
+    if (remote.exists && remote.snapshot) {
+      await importDbSnapshot(remote.snapshot);
+      setStoredSyncVersion(remote.version);
+      setSyncVersion(remote.version);
+      setLastSyncedAt(remote.updatedAt || new Date().toISOString());
+      setLastSyncNote(`Connected to room ${code}`);
+      await refreshLocalState();
+      return {
+        ok: true,
+        message: `Paired with ${code}! Account and NFC tags synced to this device.`,
+      };
+    }
+
+    await pushCurrentState({ type: 'state_sync' });
+    setLastSyncNote(`Initialized sync room ${code}`);
+    return {
+      ok: true,
+      message: `Created & linked room ${code} with this device's current data.`,
+    };
+  };
+
+  const handleCreateNewSyncRoom = async () => {
+    const nextCode = generateRoomCode();
+    setStoredRoomCode(nextCode);
+    syncRoomRef.current = nextCode;
+    setSyncRoomCode(nextCode);
+    setSyncVersion(0);
+    setLastSyncNote(`Generated new sync code ${nextCode}`);
+    await pushCurrentState({ type: 'state_sync' });
+  };
+
+  const handleForceSync = async () => {
+    const code = syncRoomRef.current;
+    const remote = await pullSyncRoom(code);
+    if (!remote) {
+      setSyncStatus('offline');
+      return;
+    }
+    setSyncStatus('connected');
+    if (remote.exists && remote.snapshot && remote.version > getStoredSyncVersion()) {
+      await importDbSnapshot(remote.snapshot);
+      setStoredSyncVersion(remote.version);
+      setSyncVersion(remote.version);
+      setLastSyncedAt(remote.updatedAt || new Date().toISOString());
+      setLastSyncNote(`Pulled latest state (v${remote.version})`);
+      await refreshLocalState();
+    } else {
+      await pushCurrentState({ type: 'state_sync' });
+      setLastSyncNote('Pushed local state to sync room');
+    }
   };
 
   if (isLoading) {
@@ -429,6 +703,9 @@ export const App: React.FC = () => {
           doseEvents={doseEvents}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenNfcModal={() => setNfcModalOpen(true)}
+          onOpenSyncModal={() => setSyncModalOpen(true)}
+          syncRoomCode={syncRoomCode}
+          syncStatus={syncStatus}
           onOpenAutoCall={() => setAutoCallModalOpen(true)}
           onLoadDemoData={handleLoadDemoData}
           onResetData={handleResetData}
@@ -548,9 +825,13 @@ export const App: React.FC = () => {
               onUpdateProfile={async (u) => {
                 await db.userProfile.put(u);
                 await refreshLocalState();
+                await pushCurrentState({ type: 'state_sync' });
               }}
               onLoadDemoData={handleLoadDemoData}
               onResetData={handleResetData}
+              syncRoomCode={syncRoomCode}
+              syncStatus={syncStatus}
+              onOpenSyncModal={() => setSyncModalOpen(true)}
             />
           )}
         </main>
@@ -564,6 +845,22 @@ export const App: React.FC = () => {
         onConfirmDose={handleConfirmDose}
         onCorrectDose={handleCorrectDose}
         onLinkNfcTag={handleLinkNfcTag}
+        syncRoomCode={syncRoomCode}
+        syncStatus={syncStatus}
+      />
+
+      {/* Cross-Device Phone <-> Mac Sync Modal */}
+      <SyncDevicesModal
+        isOpen={syncModalOpen}
+        onClose={() => setSyncModalOpen(false)}
+        roomCode={syncRoomCode}
+        syncStatus={syncStatus}
+        syncVersion={syncVersion}
+        lastSyncedAt={lastSyncedAt}
+        lastSyncNote={lastSyncNote}
+        onJoinRoom={handleJoinSyncRoom}
+        onCreateNewRoom={handleCreateNewSyncRoom}
+        onForceSync={handleForceSync}
       />
 
       {/* Auto-Call Reminder Modal (Judge Demo) */}
