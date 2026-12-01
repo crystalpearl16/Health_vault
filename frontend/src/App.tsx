@@ -30,8 +30,8 @@ import { NfcModal } from './components/NfcModal';
 import { AutoCallModal } from './components/AutoCallModal';
 import { NfcTapNotification, NfcNotificationPayload } from './components/NfcTapNotification';
 import { SyncDevicesModal } from './components/SyncDevicesModal';
-feat/phone-mac-nfc-sync
 import { DoctorPortal } from './doctor/DoctorPortal';
+import { LoginPage } from './components/LoginPage';
 import { playNfcTapChime } from './utils/sound';
 import {
   fetchPatientDoctorActivity,
@@ -39,9 +39,6 @@ import {
   revokeDoctorSharingConsent,
   syncPatientVaultForSharing,
 } from './utils/doctorApi';
-=======
-import { LoginPage } from './components/LoginPage';
-import { playNfcTapChime } from './utils/sound';
 import {
   ActiveDeviceSession,
   AuthResponse,
@@ -52,7 +49,6 @@ import {
   logoutCurrentDevice,
   sendAuthHeartbeat,
 } from './utils/authApi';
-main
 import {
   SyncConnectionState,
   SyncEventMetadata,
@@ -1033,15 +1029,11 @@ export const App: React.FC = () => {
     }
   };
 
-feat/phone-mac-nfc-sync
   if (portalRole === 'doctor') {
     return <DoctorPortal onSwitchToPatient={() => switchPortalRole('patient')} />;
   }
 
-  if (isLoading) {
-=======
   if (authLoading || (authUser && isLoading)) {
-main
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center space-y-3">
