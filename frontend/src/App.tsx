@@ -10,7 +10,18 @@ import {
   ConsultationBooking,
   RecordSharingConsent,
   StockAdjustment,
-  DailyIssueLog
+  DailyIssueLog,
+  MedicalConditionRecord,
+  SurgeryRecord,
+  MedicationHistoryRecord,
+  AllergyRecord,
+  FamilyHistoryRecord,
+  UploadedReportRecord,
+  BloodPressureRecord,
+  GlucoseRecord,
+  HeartRateRecord,
+  ActivityRecord,
+  AiConversationEntry,
 } from './types';
 import { Sidebar, NavItemKey } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -19,6 +30,16 @@ import { NfcModal } from './components/NfcModal';
 import { AutoCallModal } from './components/AutoCallModal';
 import { NfcTapNotification, NfcNotificationPayload } from './components/NfcTapNotification';
 import { SyncDevicesModal } from './components/SyncDevicesModal';
+feat/phone-mac-nfc-sync
+import { DoctorPortal } from './doctor/DoctorPortal';
+import { playNfcTapChime } from './utils/sound';
+import {
+  fetchPatientDoctorActivity,
+  grantDoctorSharingConsent,
+  revokeDoctorSharingConsent,
+  syncPatientVaultForSharing,
+} from './utils/doctorApi';
+=======
 import { LoginPage } from './components/LoginPage';
 import { playNfcTapChime } from './utils/sound';
 import {
@@ -31,6 +52,7 @@ import {
   logoutCurrentDevice,
   sendAuthHeartbeat,
 } from './utils/authApi';
+main
 import {
   SyncConnectionState,
   SyncEventMetadata,
@@ -57,6 +79,7 @@ import { ScheduleView } from './views/ScheduleView';
 import { StockMonitorView } from './views/StockMonitorView';
 import { HealthInsightsView } from './views/HealthInsightsView';
 import { HealthTrackersView } from './views/HealthTrackersView';
+import { MedicalHistoryView } from './views/MedicalHistoryView';
 import { SymptomChatbotView } from './views/SymptomChatbotView';
 import { CaregiverView } from './views/CaregiverView';
 import { TeleconsultationView } from './views/TeleconsultationView';
@@ -75,6 +98,24 @@ export const App: React.FC = () => {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [activeDevices, setActiveDevices] = useState<ActiveDeviceSession[]>([]);
   const [nfcNotification, setNfcNotification] = useState<NfcNotificationPayload | null>(null);
+  const [portalRole, setPortalRole] = useState<'patient' | 'doctor'>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search).get('portal');
+      if (p === 'doctor') return 'doctor';
+      const saved = localStorage.getItem('hv_portal_role');
+      if (saved === 'doctor') return 'doctor';
+    }
+    return 'patient';
+  });
+
+  const switchPortalRole = (role: 'patient' | 'doctor') => {
+    setPortalRole(role);
+    try {
+      localStorage.setItem('hv_portal_role', role);
+    } catch {
+      // Ignore storage error
+    }
+  };
 
   // Cross-device sync state (Phone <-> Mac)
   const [syncModalOpen, setSyncModalOpen] = useState(false);
@@ -104,6 +145,19 @@ export const App: React.FC = () => {
   const [sharingConsents, setSharingConsents] = useState<RecordSharingConsent[]>([]);
   const [dailyIssues, setDailyIssues] = useState<DailyIssueLog[]>([]);
 
+  // Strictly user-isolated personal medical history states
+  const [conditions, setConditions] = useState<MedicalConditionRecord[]>([]);
+  const [surgeries, setSurgeries] = useState<SurgeryRecord[]>([]);
+  const [medicationHistory, setMedicationHistory] = useState<MedicationHistoryRecord[]>([]);
+  const [allergies, setAllergies] = useState<AllergyRecord[]>([]);
+  const [familyHistory, setFamilyHistory] = useState<FamilyHistoryRecord[]>([]);
+  const [uploadedReports, setUploadedReports] = useState<UploadedReportRecord[]>([]);
+  const [bloodPressureReadings, setBloodPressureReadings] = useState<BloodPressureRecord[]>([]);
+  const [glucoseReadings, setGlucoseReadings] = useState<GlucoseRecord[]>([]);
+  const [heartRateReadings, setHeartRateReadings] = useState<HeartRateRecord[]>([]);
+  const [activityRecords, setActivityRecords] = useState<ActivityRecord[]>([]);
+  const [aiConversations, setAiConversations] = useState<AiConversationEntry[]>([]);
+
   // Load state from Dexie.js
   const refreshLocalState = async () => {
     try {
@@ -116,8 +170,37 @@ export const App: React.FC = () => {
       const consents = await db.recordSharingConsents.toArray();
       const issues = await db.dailyIssues.toArray();
 
-      if (users.length > 0) {
-        setUser(users[0]);
+      const activeUser = users.length > 0 ? users[0] : null;
+      const activeUserId = activeUser?.id || 'local-user';
+
+      const [
+        allConds,
+        allSurgs,
+        allMedHist,
+        allAllergies,
+        allFamily,
+        allReports,
+        allBp,
+        allGlucose,
+        allHr,
+        allActivity,
+        allAiChats,
+      ] = await Promise.all([
+        db.medicalConditions.where('userId').equals(activeUserId).toArray(),
+        db.surgeries.where('userId').equals(activeUserId).toArray(),
+        db.medicationHistory.where('userId').equals(activeUserId).toArray(),
+        db.allergies.where('userId').equals(activeUserId).toArray(),
+        db.familyHistory.where('userId').equals(activeUserId).toArray(),
+        db.uploadedReports.where('userId').equals(activeUserId).toArray(),
+        db.bloodPressureReadings.where('userId').equals(activeUserId).toArray(),
+        db.glucoseReadings.where('userId').equals(activeUserId).toArray(),
+        db.heartRateReadings.where('userId').equals(activeUserId).toArray(),
+        db.activityRecords.where('userId').equals(activeUserId).toArray(),
+        db.aiConversations.where('userId').equals(activeUserId).toArray(),
+      ]);
+
+      if (activeUser) {
+        setUser(activeUser);
         setIsOnboardingOpen(false);
       } else {
         setUser(null);
@@ -131,6 +214,18 @@ export const App: React.FC = () => {
       setConsultations(consults);
       setSharingConsents(consents);
       setDailyIssues(issues.sort((a, b) => b.loggedAt.localeCompare(a.loggedAt)));
+
+      setConditions(allConds.sort((a, b) => b.recordedDate.localeCompare(a.recordedDate)));
+      setSurgeries(allSurgs.sort((a, b) => b.date.localeCompare(a.date)));
+      setMedicationHistory(allMedHist.sort((a, b) => b.recordedDate.localeCompare(a.recordedDate)));
+      setAllergies(allAllergies);
+      setFamilyHistory(allFamily);
+      setUploadedReports(allReports.sort((a, b) => b.reportDate.localeCompare(a.reportDate)));
+      setBloodPressureReadings(allBp.sort((a, b) => b.measuredAt.localeCompare(a.measuredAt)));
+      setGlucoseReadings(allGlucose.sort((a, b) => b.measuredAt.localeCompare(a.measuredAt)));
+      setHeartRateReadings(allHr.sort((a, b) => b.measuredAt.localeCompare(a.measuredAt)));
+      setActivityRecords(allActivity.sort((a, b) => b.recordedDate.localeCompare(a.recordedDate)));
+      setAiConversations(allAiChats.sort((a, b) => a.timestamp.localeCompare(b.timestamp)));
     } catch (err) {
       console.error('Failed to load state from Dexie:', err);
     } finally {
@@ -149,6 +244,23 @@ export const App: React.FC = () => {
       setSyncVersion(res.version);
       setLastSyncedAt(res.updatedAt || new Date().toISOString());
       setSyncStatus('connected');
+    }
+
+    // Keep backend sharing vault fresh ONLY when the active patient already has an active doctor consent
+    try {
+      const users = await db.userProfile.toArray();
+      const activeUser = users[0];
+      if (activeUser?.id) {
+        const act = await fetchPatientDoctorActivity(activeUser.id);
+        const hasActiveBackendConsent = Boolean(
+          act?.consents?.some((c) => c.status === 'active')
+        );
+        if (hasActiveBackendConsent) {
+          await syncCanonicalPatientSharingVault();
+        }
+      }
+    } catch {
+      // Offline / backend unavailable
     }
   };
 
@@ -622,6 +734,37 @@ export const App: React.FC = () => {
     await pushCurrentState({ type: 'state_sync' });
   };
 
+  // Sync canonical patient records into backend sharing vault (only when patient grants/updates consent)
+  const syncCanonicalPatientSharingVault = async () => {
+    const snap = await exportDbSnapshot();
+    const activeUser = snap.userProfile[0];
+    if (!activeUser) return;
+    const sharedAiChats = (snap.aiConversations || []).filter(
+      (c) => c.userId === activeUser.id && c.sharedWithDoctor === true
+    );
+    await syncPatientVaultForSharing({
+      patientId: activeUser.id,
+      patientName: activeUser.fullName,
+      profile: activeUser,
+      records: {
+        conditions: snap.medicalConditions || [],
+        surgeries: snap.surgeries || [],
+        medications: snap.medications || [],
+        medicationHistory: snap.medicationHistory || [],
+        doseEvents: snap.doseEvents || [],
+        allergies: snap.allergies || [],
+        familyHistory: snap.familyHistory || [],
+        reports: snap.uploadedReports || [],
+        bloodPressureReadings: snap.bloodPressureReadings || [],
+        glucoseReadings: snap.glucoseReadings || [],
+        heartRateReadings: snap.heartRateReadings || [],
+        activityRecords: snap.activityRecords || [],
+        dailyIssues: snap.dailyIssues || [],
+        aiConversations: sharedAiChats,
+      },
+    });
+  };
+
   // Teleconsultation booking
   const handleBookConsultation = async (
     bookingData: Omit<ConsultationBooking, 'id' | 'bookedAt'>,
@@ -648,12 +791,34 @@ export const App: React.FC = () => {
     await db.consultations.put(booking);
     await db.recordSharingConsents.put(consent);
 
-    // Sync with FastAPI backend
+    // Sync booking & explicit consent with FastAPI backend for Doctor Portal access
     try {
       await fetch('/api/consultations/book', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(booking)
+        body: JSON.stringify({
+          ...booking,
+          patientId: user?.id || 'local-user',
+          patientName: user?.fullName || 'Patient',
+        })
+      });
+      await syncCanonicalPatientSharingVault();
+      await grantDoctorSharingConsent({
+        id: consentId,
+        patientId: user?.id || 'local-user',
+        patientName: user?.fullName || 'Patient',
+        doctorId: bookingData.clinicianId,
+        doctorName: bookingData.clinicianName,
+        consultationId: bookingId,
+        shareMedications: consentData.shareMedications,
+        shareMedicalHistory: true,
+        shareReports: true,
+        shareVitals: true,
+        shareSymptoms: true,
+        shareRecentLogs: consentData.shareRecentLogs,
+        shareHealthInsights: consentData.shareHealthInsights,
+        shareAiConversations: Boolean(consentData.shareAiConversations),
+        expiresInDays: 30,
       });
     } catch (e) {
       // Offline safe fallback
@@ -663,9 +828,55 @@ export const App: React.FC = () => {
     await pushCurrentState({ type: 'state_sync' });
   };
 
+  // Explicit Doctor Access Grant (from Data Ownership Centre)
+  const handleGrantDoctorConsent = async (payload: {
+    doctorId: string;
+    doctorName: string;
+    consultationId?: string;
+    shareMedications: boolean;
+    shareMedicalHistory: boolean;
+    shareReports: boolean;
+    shareVitals: boolean;
+    shareSymptoms: boolean;
+    shareRecentLogs: boolean;
+    shareHealthInsights: boolean;
+    shareAiConversations?: boolean;
+    expiresInDays?: number;
+  }) => {
+    const consentId = `consent-${Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const expIso = new Date(Date.now() + (payload.expiresInDays || 30) * 86400000).toISOString();
+    await db.recordSharingConsents.put({
+      id: consentId,
+      consultationId: payload.consultationId,
+      recipientType: 'clinician',
+      recipientName: payload.doctorName,
+      shareMedications: payload.shareMedications,
+      shareRecentLogs: payload.shareRecentLogs,
+      shareHealthInsights: payload.shareHealthInsights,
+      shareAiConversations: Boolean(payload.shareAiConversations),
+      grantedAt: nowIso,
+      expiresAt: expIso,
+    });
+    await syncCanonicalPatientSharingVault();
+    await grantDoctorSharingConsent({
+      id: consentId,
+      patientId: user?.id || 'local-user',
+      patientName: user?.fullName || 'Patient',
+      ...payload,
+    });
+    await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
+  };
+
   // Revoke sharing consent
   const handleRevokeConsent = async (consentId: string) => {
     await db.recordSharingConsents.delete(consentId);
+    try {
+      await revokeDoctorSharingConsent(consentId, user?.id);
+    } catch {
+      // Offline safe fallback
+    }
     await refreshLocalState();
     await pushCurrentState({ type: 'state_sync' });
   };
@@ -690,6 +901,42 @@ export const App: React.FC = () => {
 
   const handleDeleteDailyIssue = async (id: string) => {
     await db.dailyIssues.delete(id);
+    await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
+  };
+
+  const handleSaveAiChatEntry = async (entry: AiConversationEntry) => {
+    await db.aiConversations.put(entry);
+    await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
+  };
+
+  const handleToggleAiChatShare = async (entryId: string, shared: boolean) => {
+    await db.aiConversations.update(entryId, { sharedWithDoctor: shared });
+    await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
+  };
+
+  // Personal Medical History handlers
+  const handleToggleAiHistoryConsent = async (granted: boolean) => {
+    if (!user) return;
+    await db.userProfile.put({
+      ...user,
+      aiHistoryConsent: granted,
+      aiHistoryConsentUpdatedAt: new Date().toISOString(),
+    });
+    await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
+  };
+
+  const makeHistoryUpsert = <T extends { id: string }>(table: any) => async (rec: T) => {
+    await table.put(rec);
+    await refreshLocalState();
+    await pushCurrentState({ type: 'state_sync' });
+  };
+
+  const makeHistoryDelete = (table: any) => async (id: string) => {
+    await table.delete(id);
     await refreshLocalState();
     await pushCurrentState({ type: 'state_sync' });
   };
@@ -786,7 +1033,15 @@ export const App: React.FC = () => {
     }
   };
 
+feat/phone-mac-nfc-sync
+  if (portalRole === 'doctor') {
+    return <DoctorPortal onSwitchToPatient={() => switchPortalRole('patient')} />;
+  }
+
+  if (isLoading) {
+=======
   if (authLoading || (authUser && isLoading)) {
+main
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center space-y-3">
@@ -813,6 +1068,7 @@ export const App: React.FC = () => {
         onTabChange={setActiveTab}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        onSwitchToDoctor={() => switchPortalRole('doctor')}
       />
 
       {/* Main Content Area */}
@@ -898,9 +1154,65 @@ export const App: React.FC = () => {
             />
           )}
 
+          {activeTab === 'medical_history' && (
+            <MedicalHistoryView
+              user={user}
+              medications={medications}
+              conditions={conditions}
+              surgeries={surgeries}
+              medicationHistory={medicationHistory}
+              allergies={allergies}
+              familyHistory={familyHistory}
+              reports={uploadedReports}
+              bloodPressure={bloodPressureReadings}
+              glucoseReadings={glucoseReadings}
+              heartRateReadings={heartRateReadings}
+              activityRecords={activityRecords}
+              onToggleAiConsent={handleToggleAiHistoryConsent}
+              onSaveCondition={makeHistoryUpsert(db.medicalConditions)}
+              onDeleteCondition={makeHistoryDelete(db.medicalConditions)}
+              onSaveSurgery={makeHistoryUpsert(db.surgeries)}
+              onDeleteSurgery={makeHistoryDelete(db.surgeries)}
+              onSaveMedHistory={makeHistoryUpsert(db.medicationHistory)}
+              onDeleteMedHistory={makeHistoryDelete(db.medicationHistory)}
+              onSaveAllergy={makeHistoryUpsert(db.allergies)}
+              onDeleteAllergy={makeHistoryDelete(db.allergies)}
+              onSaveFamilyHistory={makeHistoryUpsert(db.familyHistory)}
+              onDeleteFamilyHistory={makeHistoryDelete(db.familyHistory)}
+              onSaveReport={makeHistoryUpsert(db.uploadedReports)}
+              onDeleteReport={makeHistoryDelete(db.uploadedReports)}
+              onSaveBloodPressure={makeHistoryUpsert(db.bloodPressureReadings)}
+              onDeleteBloodPressure={makeHistoryDelete(db.bloodPressureReadings)}
+              onSaveGlucose={makeHistoryUpsert(db.glucoseReadings)}
+              onDeleteGlucose={makeHistoryDelete(db.glucoseReadings)}
+              onSaveHeartRate={makeHistoryUpsert(db.heartRateReadings)}
+              onDeleteHeartRate={makeHistoryDelete(db.heartRateReadings)}
+              onSaveActivity={makeHistoryUpsert(db.activityRecords)}
+              onDeleteActivity={makeHistoryDelete(db.activityRecords)}
+              onNavigateToMeds={() => setActiveTab('medications')}
+            />
+          )}
+
           {activeTab === 'chatbot' && (
             <SymptomChatbotView
+              user={user}
+              medications={medications}
+              conditions={conditions}
+              surgeries={surgeries}
+              medicationHistory={medicationHistory}
+              allergies={allergies}
+              familyHistory={familyHistory}
+              reports={uploadedReports}
+              bloodPressure={bloodPressureReadings}
+              glucoseReadings={glucoseReadings}
+              heartRateReadings={heartRateReadings}
+              activityRecords={activityRecords}
+              onToggleAiConsent={handleToggleAiHistoryConsent}
+              onNavigateToHistory={() => setActiveTab('medical_history')}
               dailyIssues={dailyIssues}
+              savedAiChats={aiConversations}
+              onSaveAiChatEntry={handleSaveAiChatEntry}
+              onToggleAiChatShare={handleToggleAiChatShare}
               onAddIssue={handleAddDailyIssue}
               onToggleDiscussed={handleToggleDailyIssue}
               onDeleteIssue={handleDeleteDailyIssue}
@@ -921,6 +1233,7 @@ export const App: React.FC = () => {
 
           {activeTab === 'teleconsultation' && (
             <TeleconsultationView
+              patientId={user?.id}
               consultations={consultations}
               medications={medications}
               doseEvents={doseEvents}
@@ -939,6 +1252,7 @@ export const App: React.FC = () => {
               consultations={consultations}
               sharingConsents={sharingConsents}
               onRevokeConsent={handleRevokeConsent}
+              onGrantDoctorConsent={handleGrantDoctorConsent}
               onRestoreVaultData={handleRestoreVaultData}
             />
           )}

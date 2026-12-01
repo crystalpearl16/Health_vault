@@ -8,7 +8,18 @@ import {
   ConsultationBooking,
   RecordSharingConsent,
   StockAdjustment,
-  DailyIssueLog
+  DailyIssueLog,
+  MedicalConditionRecord,
+  SurgeryRecord,
+  MedicationHistoryRecord,
+  AllergyRecord,
+  FamilyHistoryRecord,
+  UploadedReportRecord,
+  BloodPressureRecord,
+  GlucoseRecord,
+  HeartRateRecord,
+  ActivityRecord,
+  AiConversationEntry,
 } from '../types';
 
 export class HealthVaultDB extends Dexie {
@@ -21,6 +32,19 @@ export class HealthVaultDB extends Dexie {
   recordSharingConsents!: Table<RecordSharingConsent, string>;
   stockAdjustments!: Table<StockAdjustment, string>;
   dailyIssues!: Table<DailyIssueLog, string>;
+
+  // Personal Medical History & Vitals (strictly partitioned by userId)
+  medicalConditions!: Table<MedicalConditionRecord, string>;
+  surgeries!: Table<SurgeryRecord, string>;
+  medicationHistory!: Table<MedicationHistoryRecord, string>;
+  allergies!: Table<AllergyRecord, string>;
+  familyHistory!: Table<FamilyHistoryRecord, string>;
+  uploadedReports!: Table<UploadedReportRecord, string>;
+  bloodPressureReadings!: Table<BloodPressureRecord, string>;
+  glucoseReadings!: Table<GlucoseRecord, string>;
+  heartRateReadings!: Table<HeartRateRecord, string>;
+  activityRecords!: Table<ActivityRecord, string>;
+  aiConversations!: Table<AiConversationEntry, string>;
 
   constructor() {
     super('HealthVaultDB');
@@ -36,6 +60,21 @@ export class HealthVaultDB extends Dexie {
     });
     this.version(2).stores({
       dailyIssues: 'id, symptom, severity, loggedAt'
+    });
+    this.version(3).stores({
+      medicalConditions: 'id, userId, status, recordedDate',
+      surgeries: 'id, userId, date, recordedDate',
+      medicationHistory: 'id, userId, status, recordedDate',
+      allergies: 'id, userId, allergen, severity',
+      familyHistory: 'id, userId, relation, recordedDate',
+      uploadedReports: 'id, userId, reportDate, recordedDate',
+      bloodPressureReadings: 'id, userId, measuredAt',
+      glucoseReadings: 'id, userId, measuredAt',
+      heartRateReadings: 'id, userId, measuredAt',
+      activityRecords: 'id, userId, recordedDate',
+    });
+    this.version(4).stores({
+      aiConversations: 'id, userId, timestamp, sharedWithDoctor',
     });
   }
 }

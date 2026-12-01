@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Video,
   Calendar,
@@ -17,8 +17,10 @@ import {
   X
 } from 'lucide-react';
 import { Clinician, ConsultationBooking, RecordSharingConsent, Medication, DoseEvent, ExplainableInsight, DailyIssueLog } from '../types';
+import { fetchPatientDoctorActivity } from '../utils/doctorApi';
 
 interface TeleconsultationViewProps {
+  patientId?: string;
   consultations: ConsultationBooking[];
   medications: Medication[];
   doseEvents: DoseEvent[];
@@ -74,6 +76,7 @@ const DEMO_CLINICIANS: Clinician[] = [
 ];
 
 export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
+  patientId,
   consultations,
   medications,
   doseEvents,
@@ -87,11 +90,29 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
   );
   const [bookingTime, setBookingTime] = useState<string>('10:00 AM');
   const [bookingNotes, setBookingNotes] = useState<string>('');
+  const [backendConsultMap, setBackendConsultMap] = useState<Record<string, { status: string; doctorNotes?: string; followUpNotes?: string }>>({});
 
   // Explicit Health Record Sharing Consent state
   const [shareMedications, setShareMedications] = useState<boolean>(true);
   const [shareRecentLogs, setShareRecentLogs] = useState<boolean>(true);
   const [shareHealthInsights, setShareHealthInsights] = useState<boolean>(false);
+  const [shareAiConversations, setShareAiConversations] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!patientId) return;
+    fetchPatientDoctorActivity(patientId).then((act) => {
+      if (!act?.consultations) return;
+      const map: Record<string, { status: string; doctorNotes?: string; followUpNotes?: string }> = {};
+      for (const c of act.consultations) {
+        map[c.id] = {
+          status: c.status,
+          doctorNotes: c.doctorNotes,
+          followUpNotes: c.followUpNotes,
+        };
+      }
+      setBackendConsultMap(map);
+    });
+  }, [patientId, consultations.length]);
 
   // Booking modal step: 'details' -> 'consent' -> 'confirmed'
   const [bookingStep, setBookingStep] = useState<'details' | 'consent' | null>(null);
@@ -131,6 +152,7 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
         shareMedications,
         shareRecentLogs,
         shareHealthInsights,
+        shareAiConversations,
       }
     );
 
@@ -177,41 +199,62 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {consultations.map((c) => (
-              <div
-                key={c.id}
-                className="p-4 rounded-xl border border-emerald-200/80 bg-emerald-50/40 flex flex-col justify-between space-y-3"
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-charcoal-900">{c.clinicianName}</h3>
-                    <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full uppercase">
-                      {c.status}
-                    </span>
-                  </div>
-                  <p className="text-xs text-charcoal-600">{c.specialty}</p>
-
-                  <div className="flex items-center space-x-3 text-xs text-charcoal-700 pt-2 font-medium">
-                    <span className="flex items-center space-x-1">
-                      <Calendar className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>{c.date}</span>
-                    </span>
-                    <span className="flex items-center space-x-1">
-                      <Clock className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>{c.time}</span>
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => setActiveRoomBooking(c)}
-                  className="w-full py-2 px-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold flex items-center justify-center space-x-1.5 shadow-xs transition-all"
+            {consultations.map((c) => {
+              const liveStatus = backendConsultMap[c.id];
+              const displayStatus = liveStatus?.status || c.status;
+              const docNote = liveStatus?.doctorNotes || c.doctorNotes;
+              const followUp = liveStatus?.followUpNotes || c.followUpNotes;
+              return (
+                <div
+                  key={c.id}
+                  className="p-4 rounded-xl border border-emerald-200/80 bg-emerald-50/40 flex flex-col justify-between space-y-3"
                 >
-                  <Video className="w-3.5 h-3.5" />
-                  <span>Join Demo Consultation Room</span>
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-charcoal-900">{c.clinicianName}</h3>
+                      <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full uppercase">
+                        {displayStatus}
+                      </span>
+                    </div>
+                    <p className="text-xs text-charcoal-600">{c.specialty}</p>
+
+                    <div className="flex items-center space-x-3 text-xs text-charcoal-700 pt-2 font-medium">
+                      <span className="flex items-center space-x-1">
+                        <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>{c.date}</span>
+                      </span>
+                      <span className="flex items-center space-x-1">
+                        <Clock className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>{c.time}</span>
+                      </span>
+                    </div>
+
+                    {(docNote || followUp) && (
+                      <div className="mt-2.5 p-2.5 rounded-xl bg-white border border-emerald-200 text-[11px] space-y-1">
+                        {docNote && (
+                          <p className="text-charcoal-800">
+                            <strong className="text-emerald-900">Clinician Notes:</strong> {docNote}
+                          </p>
+                        )}
+                        {followUp && (
+                          <p className="text-charcoal-700">
+                            <strong className="text-emerald-900">Follow-Up:</strong> {followUp}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    onClick={() => setActiveRoomBooking(c)}
+                    className="w-full py-2 px-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold flex items-center justify-center space-x-1.5 shadow-xs transition-all"
+                  >
+                    <Video className="w-3.5 h-3.5" />
+                    <span>Join Demo Consultation Room</span>
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -436,6 +479,21 @@ export const TeleconsultationView: React.FC<TeleconsultationViewProps> = ({
                         <span className="text-xs font-bold text-charcoal-900 block">Routine Intelligence Insights</span>
                         <span className="text-[11px] text-charcoal-500">
                           Generated morning/evening observations ({insights.length} active insights)
+                        </span>
+                      </div>
+                    </label>
+
+                    <label className="flex items-start space-x-3 p-3 rounded-xl border border-charcoal-200 hover:bg-charcoal-50 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={shareAiConversations}
+                        onChange={(e) => setShareAiConversations(e.target.checked)}
+                        className="w-4 h-4 mt-0.5 accent-emerald-700"
+                      />
+                      <div>
+                        <span className="text-xs font-bold text-charcoal-900 block">Shared AI Chatbot Conversations</span>
+                        <span className="text-[11px] text-charcoal-500">
+                          Only AI symptom chat entries you explicitly marked for sharing
                         </span>
                       </div>
                     </label>
