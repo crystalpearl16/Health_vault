@@ -127,6 +127,9 @@ def add_document(meta: Dict[str, Any], chunks: List[Dict[str, Any]]) -> Dict[str
         }
         metadatas.append(item_meta)
 
+    # Idempotent indexing: replace existing chunks for this document_id if already present
+    delete_document(str(doc_id))
+
     # Compute embeddings
     embeddings = embed_texts(documents)
 
@@ -145,18 +148,44 @@ def add_document(meta: Dict[str, Any], chunks: List[Dict[str, Any]]) -> Dict[str
     }
 
 
-def search(query: str, top_k: int = 4, relevance_threshold: float = 0.35) -> List[Dict[str, Any]]:
+_STOPWORDS = {
+    "i", "me", "my", "the", "a", "an", "and", "or", "is", "am", "are", "was", "were",
+    "in", "on", "at", "to", "for", "of", "with", "from", "since", "have", "has", "had",
+    "been", "feeling", "experiencing", "today", "mild", "severe", "moderate", "what", "how"
+}
+
+
+def _lexical_overlap(query: str, text: str, title: str = "", section: str = "") -> float:
+    q_tokens = {
+        t for t in re.findall(r"[a-z0-9]+", query.lower())
+        if len(t) > 2 and t not in _STOPWORDS
+    }
+    if not q_tokens:
+        return 0.0
+    body_tokens = set(re.findall(r"[a-z0-9]+", text.lower()))
+    title_tokens = set(re.findall(r"[a-z0-9]+", f"{title} {section}".lower()))
+    body_hits = sum(1 for t in q_tokens if t in body_tokens)
+    title_hits = sum(1 for t in q_tokens if t in title_tokens)
+    body_ratio = body_hits / len(q_tokens)
+    title_bonus = min(0.35, (title_hits / len(q_tokens)) * 0.35)
+    return min(1.0, body_ratio * 0.75 + title_bonus)
+
+
+def search(query: str, top_k: int = 4, relevance_threshold: float = 0.14) -> List[Dict[str, Any]]:
     """
     Retrieves the most semantically relevant medical knowledge passages.
+    Combines vector cosine similarity with lexical/title matching and enforces a relevance floor.
     Returns structured results including snippet text, citations, and source metadata.
     """
-    if _collection.count() == 0:
+    total = _collection.count()
+    if total == 0:
         return []
 
+    candidate_k = min(max(top_k * 4, 12), total)
     query_vec = embed_texts([query])[0]
     results = _collection.query(
         query_embeddings=[query_vec],
-        n_results=min(top_k, _collection.count()),
+        n_results=candidate_k,
         include=["documents", "metadatas", "distances"]
     )
 
@@ -165,15 +194,26 @@ def search(query: str, top_k: int = 4, relevance_threshold: float = 0.35) -> Lis
         return hits
 
     for doc, metadata, distance in zip(results["documents"][0], results["metadatas"][0], results["distances"][0]):
-        # In Chroma with cosine/normalized distance, distance usually ranges [0, 2] (smaller is closer)
-        # Cosine similarity roughly = 1 - distance
-        similarity = 1.0 - (distance / 2.0)
-        
+        if not doc or not isinstance(metadata, dict):
+            continue
+        similarity = max(0.0, 1.0 - (float(distance) / 2.0))
+        lexical = _lexical_overlap(
+            query,
+            doc,
+            str(metadata.get("title") or ""),
+            str(metadata.get("section") or ""),
+        )
+        combined_score = (0.65 * similarity) + (0.35 * lexical)
+
+        if combined_score < relevance_threshold and similarity < 0.28:
+            continue
+
         hits.append({
             "text": doc,
             "metadata": metadata,
             "distance": round(float(distance), 4),
             "similarity": round(float(similarity), 4),
+            "relevance_score": round(float(combined_score), 4),
             "source_label": f"{metadata.get('title')} ({metadata.get('publisher')})",
             "citation": {
                 "title": metadata.get("title"),
@@ -186,7 +226,8 @@ def search(query: str, top_k: int = 4, relevance_threshold: float = 0.35) -> Lis
             }
         })
 
-    return hits
+    hits.sort(key=lambda item: item["relevance_score"], reverse=True)
+    return hits[:top_k]
 
 
 def list_documents() -> List[Dict[str, Any]]:

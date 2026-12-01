@@ -10,6 +10,10 @@ from pydantic import BaseModel
 from routes.chat import router as chat_router
 from routes.admin import router as admin_router
 from routes.sync import router as sync_router
+from routes.history import router as history_router
+from routes.doctor import router as doctor_router
+from routes.patient_sharing import router as patient_sharing_router
+import doctor_store
 import rag_service
 import medlineplus
 
@@ -42,13 +46,21 @@ app.add_middleware(
 app.include_router(chat_router)
 app.include_router(admin_router)
 app.include_router(sync_router)
+app.include_router(history_router)
+app.include_router(doctor_router)
+app.include_router(patient_sharing_router)
 
 @app.on_event("startup")
 def startup_event():
-    # Automatically seed knowledge base if empty
+    # Automatically seed knowledge base if empty or missing section metadata
     try:
         status = rag_service.get_status()
-        if status.get("total_documents", 0) == 0:
+        needs_seed = status.get("total_documents", 0) == 0
+        if not needs_seed:
+            sample_hits = rag_service.search("headache thunderclap", top_k=2)
+            if sample_hits and all(h["citation"].get("section") == "General" for h in sample_hits):
+                needs_seed = True
+        if needs_seed:
             print("Auto-seeding curated MedlinePlus & Clinical Guidelines into ChromaDB...")
             medlineplus.seed_curated_medlineplus_knowledge()
             medlineplus.seed_clinical_guidelines()
@@ -58,7 +70,9 @@ def startup_event():
 
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
-if os.getenv("VERCEL") or not os.access(BACKEND_DIR, os.W_OK):
+if os.getenv("HEALTHVAULT_DB_PATH"):
+    DB_PATH = os.getenv("HEALTHVAULT_DB_PATH")
+elif os.getenv("VERCEL") or not os.access(BACKEND_DIR, os.W_OK):
     DB_PATH = "/tmp/healthvault.db"
     src_db = os.path.join(BACKEND_DIR, "healthvault.db")
     if os.path.exists(src_db) and not os.path.exists(DB_PATH):
@@ -213,6 +227,8 @@ class BookingIn(BaseModel):
     sharedConsentId: Optional[str] = None
     notes: Optional[str] = None
     bookedAt: str
+    patientId: Optional[str] = None
+    patientName: Optional[str] = None
 
 class EscalationSimulateIn(BaseModel):
     medicationId: str
@@ -262,10 +278,14 @@ def get_clinicians():
 
 @app.post("/api/consultations/book")
 def book_consultation(booking: BookingIn):
+    doctor_store.init_doctor_db()
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute("""
-    INSERT OR REPLACE INTO consultations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR REPLACE INTO consultations (
+        id, clinician_id, clinician_name, specialty, date, time, status,
+        shared_consent_id, notes, booked_at, patient_id, patient_name, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         booking.id,
         booking.clinicianId,
@@ -276,7 +296,10 @@ def book_consultation(booking: BookingIn):
         booking.status,
         booking.sharedConsentId,
         booking.notes,
-        booking.bookedAt
+        booking.bookedAt,
+        booking.patientId,
+        booking.patientName,
+        doctor_store.utc_now_iso(),
     ))
     conn.commit()
     conn.close()

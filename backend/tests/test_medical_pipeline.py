@@ -172,3 +172,126 @@ def test_chatbot_status_endpoint():
     assert "ollama" in data
     assert "knowledge_base" in data
     assert data["knowledge_base"]["status"] == "ready"
+
+
+# 8. Request Lifecycle Deduplication (requestId) Tests
+def test_chat_request_id_deduplication_and_distinct_turns():
+    import routes.chat as chat_route
+
+    chat_route._INFLIGHT_REQUESTS.clear()
+    chat_route._RECENT_RESPONSES.clear()
+
+    call_count = 0
+
+    async def fake_generate(prompt, system_prompt="", temperature=0.2):
+        nonlocal call_count
+        call_count += 1
+        return {
+            "success": True,
+            "response": f"Educational guidance response #{call_count}.",
+            "model": "llama3.2:1b",
+            "error": None,
+        }
+
+    with patch("ollama_client.generate_response", side_effect=fake_generate):
+        payload_1 = {
+            "message": "I'm experiencing fatigue / tiredness today.",
+            "userId": "patient-dedup-test",
+            "requestId": "req-dedup-001",
+        }
+        r1 = client.post("/api/chat", json=payload_1)
+        r2 = client.post("/api/chat", json=payload_1)
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert r1.json()["reply"] == r2.json()["reply"]
+        assert call_count == 1  # Same requestId replayed -> invoked Ollama once
+
+        # Identical symptom text with a new requestId (separate user turn) MUST run normally
+        payload_2 = {
+            "message": "I'm experiencing fatigue / tiredness today.",
+            "userId": "patient-dedup-test",
+            "requestId": "req-dedup-002",
+        }
+        r3 = client.post("/api/chat", json=payload_2)
+        assert r3.status_code == 200
+        assert call_count == 2
+        assert "#2" in r3.json()["reply"]
+
+
+@pytest.mark.asyncio
+async def test_chat_concurrent_inflight_request_id_runs_once():
+    import asyncio
+    import httpx
+    import routes.chat as chat_route
+
+    chat_route._INFLIGHT_REQUESTS.clear()
+    chat_route._RECENT_RESPONSES.clear()
+
+    call_count = 0
+
+    async def slow_generate(prompt, system_prompt="", temperature=0.2):
+        nonlocal call_count
+        call_count += 1
+        await asyncio.sleep(0.05)
+        return {
+            "success": True,
+            "response": "Single shared response for concurrent duplicate.",
+            "model": "llama3.2:1b",
+            "error": None,
+        }
+
+    with patch("ollama_client.generate_response", side_effect=slow_generate):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as async_client:
+            payload = {
+                "message": "I'm experiencing fatigue / tiredness today.",
+                "userId": "patient-concurrent-test",
+                "requestId": "req-concurrent-001",
+            }
+            res1, res2 = await asyncio.gather(
+                async_client.post("/api/chat", json=payload),
+                async_client.post("/api/chat", json=payload),
+            )
+            assert res1.status_code == 200 and res2.status_code == 200
+            assert call_count == 1
+            assert res1.json()["reply"] == res2.json()["reply"]
+
+
+def test_chat_failed_response_is_not_cached_for_request_id():
+    import routes.chat as chat_route
+
+    chat_route._INFLIGHT_REQUESTS.clear()
+    chat_route._RECENT_RESPONSES.clear()
+
+    calls = 0
+
+    async def fail_then_succeed(prompt, system_prompt="", temperature=0.2):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {
+                "success": False,
+                "response": "",
+                "model": "llama3.2:1b",
+                "error": "Ollama server not running",
+            }
+        return {
+            "success": True,
+            "response": "Recovered response on retry.",
+            "model": "llama3.2:1b",
+            "error": None,
+        }
+
+    with patch("ollama_client.generate_response", side_effect=fail_then_succeed):
+        payload = {
+            "message": "I'm experiencing headache today.",
+            "userId": "patient-retry-test",
+            "requestId": "req-retry-001",
+        }
+        r1 = client.post("/api/chat", json=payload)
+        assert r1.status_code == 200
+        assert r1.json()["success"] is False
+
+        r2 = client.post("/api/chat", json=payload)
+        assert r2.status_code == 200
+        assert r2.json()["success"] is True
+        assert calls == 2
