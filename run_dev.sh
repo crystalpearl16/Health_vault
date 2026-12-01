@@ -3,6 +3,7 @@
 # Logs: /tmp/healthvault_backend.log and /tmp/healthvault_frontend.log
 
 set -e
+export PATH="$HOME/.local/node/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 PYTHON_BIN="$(command -v python3.12 || command -v /opt/homebrew/bin/python3.12 || command -v python3)"
