@@ -10,15 +10,19 @@ import {
   ShieldCheck,
   ChevronDown,
   PhoneCall,
-  Smartphone
+  Smartphone,
+  LogOut
 } from 'lucide-react';
 import { UserProfile, Medication, DoseEvent } from '../types';
 import { computeStockAnalysis } from '../utils/stockEngine';
 import { DemoProfileType } from '../db/demoData';
 import { SyncConnectionState } from '../utils/syncEngine';
+import { ActiveDeviceSession, AuthUser } from '../utils/authApi';
 
 interface HeaderProps {
   user: UserProfile | null;
+  authUser?: AuthUser | null;
+  activeDevices?: ActiveDeviceSession[];
   medications: Medication[];
   doseEvents: DoseEvent[];
   onOpenMobileMenu: () => void;
@@ -29,11 +33,14 @@ interface HeaderProps {
   onOpenAutoCall: () => void;
   onLoadDemoData: (profileType?: DemoProfileType) => Promise<void>;
   onResetData: () => Promise<void>;
+  onLogout?: () => Promise<void>;
   onNavigate: (tab: any) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   user,
+  authUser,
+  activeDevices = [],
   medications,
   onOpenMobileMenu,
   onOpenNfcModal,
@@ -43,6 +50,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAutoCall,
   onLoadDemoData,
   onResetData,
+  onLogout,
   onNavigate
 }) => {
   const [showNotifications, setShowNotifications] = useState(false);
@@ -138,8 +146,12 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           />
           <Smartphone className="w-3.5 h-3.5" />
-          <span className="hidden lg:inline font-mono">{syncRoomCode}</span>
-          <span className="hidden sm:inline lg:hidden">Sync</span>
+          <span className="hidden lg:inline font-mono">
+            {activeDevices.length > 1 ? `${activeDevices.length} Devices Synced` : syncRoomCode}
+          </span>
+          <span className="hidden sm:inline lg:hidden">
+            {activeDevices.length > 1 ? `${activeDevices.length} Synced` : 'Sync'}
+          </span>
         </button>
 
         {/* NFC Action Button */}
@@ -294,10 +306,15 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {showUserMenu && (
-            <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-charcoal-100 py-2 z-50">
+            <div className="absolute right-0 mt-2 w-60 bg-white rounded-2xl shadow-xl border border-charcoal-100 py-2 z-50">
               <div className="px-4 py-2 border-b border-charcoal-100">
-                <p className="text-xs font-bold text-charcoal-900">{user?.fullName || 'Ananya Sharma'}</p>
-                <p className={`text-[11px] font-semibold ${isRedProfile ? 'text-rose-700' : 'text-emerald-700'}`}>
+                <p className="text-xs font-bold text-charcoal-900 truncate">
+                  {user?.fullName || authUser?.fullName || 'Ananya Sharma'}
+                </p>
+                {authUser?.email && (
+                  <p className="text-[10px] text-charcoal-500 truncate">{authUser.email}</p>
+                )}
+                <p className={`text-[11px] font-semibold mt-0.5 ${isRedProfile ? 'text-rose-700' : 'text-emerald-700'}`}>
                   {isRedProfile ? '● Red Profile · Missed Meds' : '● Green Profile · On-Time'}
                 </p>
               </div>
@@ -316,11 +333,23 @@ export const Header: React.FC<HeaderProps> = ({
                   handleResetClick();
                 }}
                 disabled={isResetting}
-                className="w-full text-left px-4 py-2 text-xs text-rose-600 hover:bg-rose-50 flex items-center space-x-2"
+                className="w-full text-left px-4 py-2 text-xs text-amber-700 hover:bg-amber-50 flex items-center space-x-2"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset Database</span>
               </button>
+              {onLogout && (
+                <button
+                  onClick={async () => {
+                    setShowUserMenu(false);
+                    await onLogout();
+                  }}
+                  className="w-full text-left px-4 py-2 text-xs text-rose-600 hover:bg-rose-50 flex items-center space-x-2 border-t border-charcoal-100 mt-1 pt-2"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out This Device</span>
+                </button>
+              )}
             </div>
           )}
         </div>

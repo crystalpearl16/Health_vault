@@ -10,10 +10,14 @@ from pydantic import BaseModel
 from routes.chat import router as chat_router
 from routes.admin import router as admin_router
 from routes.sync import router as sync_router
+feat/phone-mac-nfc-sync
 from routes.history import router as history_router
 from routes.doctor import router as doctor_router
 from routes.patient_sharing import router as patient_sharing_router
 import doctor_store
+=======
+from routes.auth import router as auth_router
+main
 import rag_service
 import medlineplus
 
@@ -32,7 +36,15 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RateLimitMiddleware)
 
 # 3. Restrictive CORS
-raw_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173")
+_default_origins = (
+    "http://localhost:3000,http://127.0.0.1:3000,"
+    "http://localhost:5173,http://127.0.0.1:5173,"
+    "https://healthvault-acbh.vercel.app"
+)
+_vercel_url = os.getenv("VERCEL_URL")
+if _vercel_url:
+    _default_origins += f",https://{_vercel_url}"
+raw_origins = os.getenv("CORS_ORIGINS", _default_origins)
 allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
 
 app.add_middleware(
@@ -46,9 +58,13 @@ app.add_middleware(
 app.include_router(chat_router)
 app.include_router(admin_router)
 app.include_router(sync_router)
+feat/phone-mac-nfc-sync
 app.include_router(history_router)
 app.include_router(doctor_router)
 app.include_router(patient_sharing_router)
+=======
+app.include_router(auth_router)
+main
 
 @app.on_event("startup")
 def startup_event():

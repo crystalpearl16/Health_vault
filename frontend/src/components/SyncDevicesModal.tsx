@@ -20,6 +20,7 @@ import {
   getDeviceLabel,
   normalizeRoomCode,
 } from '../utils/syncEngine';
+import { ActiveDeviceSession } from '../utils/authApi';
 
 interface SyncDevicesModalProps {
   isOpen: boolean;
@@ -29,6 +30,8 @@ interface SyncDevicesModalProps {
   syncVersion: number;
   lastSyncedAt: string | null;
   lastSyncNote: string | null;
+  activeDevices?: ActiveDeviceSession[];
+  accountEmail?: string | null;
   onJoinRoom: (code: string) => Promise<{ ok: boolean; message: string }>;
   onCreateNewRoom: () => Promise<void>;
   onForceSync: () => Promise<void>;
@@ -42,6 +45,8 @@ export const SyncDevicesModal: React.FC<SyncDevicesModalProps> = ({
   syncVersion,
   lastSyncedAt,
   lastSyncNote,
+  activeDevices = [],
+  accountEmail,
   onJoinRoom,
   onCreateNewRoom,
   onForceSync,
@@ -194,6 +199,45 @@ export const SyncDevicesModal: React.FC<SyncDevicesModalProps> = ({
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center space-x-2">
               <Radio className="w-4 h-4 text-emerald-700 shrink-0 animate-pulse" />
               <span className="font-medium">{lastSyncNote}</span>
+            </div>
+          )}
+
+          {/* Signed-in Synced Devices */}
+          {activeDevices.length > 0 && (
+            <div className="p-4 rounded-2xl border border-charcoal-200 bg-surface space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-charcoal-900">
+                  Signed-In Devices ({activeDevices.length})
+                </span>
+                {accountEmail && (
+                  <span className="text-[11px] font-medium text-emerald-800 truncate max-w-[220px]">
+                    {accountEmail}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {activeDevices.map((dev) => (
+                  <div
+                    key={dev.deviceId}
+                    className={`p-2.5 rounded-xl border text-xs flex items-center justify-between ${
+                      dev.isCurrent
+                        ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
+                        : 'bg-white border-charcoal-200 text-charcoal-800'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-2 min-w-0">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                      <span className="font-semibold truncate">{dev.deviceLabel}</span>
+                    </div>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-charcoal-200 text-charcoal-600 shrink-0">
+                      {dev.isCurrent ? 'This device' : 'Synced'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[11px] text-charcoal-500">
+                Any device signed into this account automatically syncs in real time.
+              </p>
             </div>
           )}
 

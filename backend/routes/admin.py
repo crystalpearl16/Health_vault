@@ -27,8 +27,17 @@ import security
 router = APIRouter(prefix="/api/admin", tags=["Knowledge Base Administration"])
 
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "healthvault-admin-secret")
-UPLOADS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "uploaded_docs")
-os.makedirs(UPLOADS_DIR, exist_ok=True)
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if os.getenv("VERCEL") or not os.access(_BACKEND_DIR, os.W_OK):
+    UPLOADS_DIR = os.getenv("UPLOADS_DIR", "/tmp/uploaded_docs")
+else:
+    UPLOADS_DIR = os.getenv("UPLOADS_DIR", os.path.join(_BACKEND_DIR, "uploaded_docs"))
+
+try:
+    os.makedirs(UPLOADS_DIR, exist_ok=True)
+except Exception:
+    UPLOADS_DIR = "/tmp/uploaded_docs"
+    os.makedirs(UPLOADS_DIR, exist_ok=True)
 
 
 def verify_admin(x_admin_token: Optional[str] = Header(None)):
