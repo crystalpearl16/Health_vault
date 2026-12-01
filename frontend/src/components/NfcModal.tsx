@@ -9,10 +9,13 @@ import {
   Pill,
   Sparkles,
   Link2,
-  PenTool
+  PenTool,
+  Zap,
+  Laptop
 } from 'lucide-react';
 import { Medication, DoseEvent } from '../types';
-import { isWebNfcSupported, writeNfcTagUuid } from '../utils/nfc';
+import { isWebNfcSupported, isSecureContextForNfc, writeNfcTagUuid } from '../utils/nfc';
+import { SyncConnectionState } from '../utils/syncEngine';
 import { NfcRadarGraphic } from './NfcRadarGraphic';
 import { fireDoseConfetti } from '../utils/confetti';
 import { playNfcTapChime } from '../utils/sound';
@@ -24,6 +27,8 @@ interface NfcModalProps {
   onConfirmDose: (medicationId: string, method: 'nfc' | 'manual', scheduledTime?: string) => Promise<DoseEvent>;
   onCorrectDose?: (doseEventId: string) => Promise<void>;
   onLinkNfcTag?: (medicationId: string, nfcTagId: string) => Promise<void>;
+  syncRoomCode?: string;
+  syncStatus?: SyncConnectionState;
 }
 
 interface UnlinkedTagDetails {
@@ -39,6 +44,8 @@ export const NfcModal: React.FC<NfcModalProps> = ({
   onConfirmDose,
   onCorrectDose,
   onLinkNfcTag,
+  syncRoomCode,
+  syncStatus,
 }) => {
   const [selectedMedId, setSelectedMedId] = useState<string>(medications[0]?.id || '');
   const [activeStep, setActiveStep] = useState<'scan' | 'confirm' | 'success'>('scan');
@@ -48,11 +55,41 @@ export const NfcModal: React.FC<NfcModalProps> = ({
   const [writeStatus, setWriteStatus] = useState<string | null>(null);
   const [loggedEvent, setLoggedEvent] = useState<DoseEvent | null>(null);
   const [undoSuccess, setUndoSuccess] = useState(false);
+  const [autoLogOnTap, setAutoLogOnTap] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('hv_auto_confirm_nfc');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
 
   if (!isOpen) return null;
 
   const selectedMed = medications.find(m => m.id === selectedMedId) || medications[0];
   const hasHardwareNfc = isWebNfcSupported();
+  const isSecureContext = isSecureContextForNfc();
+
+  const toggleAutoLog = () => {
+    const next = !autoLogOnTap;
+    setAutoLogOnTap(next);
+    try {
+      localStorage.setItem('hv_auto_confirm_nfc', String(next));
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const confirmDoseForMed = async (med: Medication) => {
+    const nowIso = new Date().toISOString();
+    const event = await onConfirmDose(med.id, 'nfc', nowIso);
+    setSelectedMedId(med.id);
+    setLoggedEvent(event);
+    setUndoSuccess(false);
+    setActiveStep('success');
+    fireDoseConfetti();
+    playNfcTapChime();
+  };
 
   const handleSimulatedTap = () => {
     if (!selectedMed) return;
@@ -71,7 +108,7 @@ export const NfcModal: React.FC<NfcModalProps> = ({
       const ndef = new (window as any).NDEFReader();
       await ndef.scan();
 
-      ndef.onreading = (event: any) => {
+      ndef.onreading = async (event: any) => {
         setIsScanning(false);
         playNfcTapChime();
 
@@ -90,7 +127,11 @@ export const NfcModal: React.FC<NfcModalProps> = ({
             setSelectedMedId(matchedBySerial.id);
             setUnlinkedTagInfo(null);
             setScanMessage(`Verified card hardware UID: ${serial}`);
-            setActiveStep('confirm');
+            if (autoLogOnTap) {
+              await confirmDoseForMed(matchedBySerial);
+            } else {
+              setActiveStep('confirm');
+            }
             return;
           }
         }
@@ -120,7 +161,11 @@ export const NfcModal: React.FC<NfcModalProps> = ({
                   setSelectedMedId(matchedMed.id);
                   setUnlinkedTagInfo(null);
                   setScanMessage(`Verified HealthVault NFC Tag for ${matchedMed.name}.`);
-                  setActiveStep('confirm');
+                  if (autoLogOnTap) {
+                    await confirmDoseForMed(matchedMed);
+                  } else {
+                    setActiveStep('confirm');
+                  }
                   return;
                 }
               }
@@ -154,10 +199,15 @@ export const NfcModal: React.FC<NfcModalProps> = ({
     if (onLinkNfcTag) {
       await onLinkNfcTag(medId, tagId);
     }
+    const med = medications.find(m => m.id === medId);
     setSelectedMedId(medId);
     setUnlinkedTagInfo(null);
     playNfcTapChime();
-    setActiveStep('confirm');
+    if (autoLogOnTap && med) {
+      await confirmDoseForMed({ ...med, nfcTagId: tagId });
+    } else {
+      setActiveStep('confirm');
+    }
   };
 
   const handleWriteTag = async () => {
@@ -172,13 +222,7 @@ export const NfcModal: React.FC<NfcModalProps> = ({
 
   const handleConfirmDose = async () => {
     if (!selectedMed) return;
-    const nowIso = new Date().toISOString();
-    const event = await onConfirmDose(selectedMed.id, 'nfc', nowIso);
-    setLoggedEvent(event);
-    setUndoSuccess(false);
-    setActiveStep('success');
-    fireDoseConfetti();
-    playNfcTapChime();
+    await confirmDoseForMed(selectedMed);
   };
 
   const handleUndo = async () => {
@@ -305,8 +349,8 @@ export const NfcModal: React.FC<NfcModalProps> = ({
               </div>
 
               {/* Native Hardware NFC Option */}
-              {hasHardwareNfc && (
-                <div className="p-4 rounded-2xl border border-charcoal-200 bg-charcoal-50/60 space-y-2">
+              {hasHardwareNfc ? (
+                <div className="p-4 rounded-2xl border border-charcoal-200 bg-charcoal-50/60 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-charcoal-900">Web NFC Hardware Active</span>
                     <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-md font-bold">Android Chrome</span>
@@ -314,6 +358,18 @@ export const NfcModal: React.FC<NfcModalProps> = ({
                   <p className="text-[11px] text-charcoal-600">
                     Hold any NFC card (metro card, smartcard, sticker, or fob) against your device's NFC sensor.
                   </p>
+                  <label className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-charcoal-200/80 cursor-pointer">
+                    <span className="flex items-center space-x-2 text-[11px] font-semibold text-charcoal-800">
+                      <Zap className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Instant Auto-Log &amp; Sync on Card Tap</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={autoLogOnTap}
+                      onChange={toggleAutoLog}
+                      className="h-4 w-4 accent-emerald-700 rounded"
+                    />
+                  </label>
                   <button
                     onClick={handleNativeWebNfcScan}
                     disabled={isScanning}
@@ -328,7 +384,14 @@ export const NfcModal: React.FC<NfcModalProps> = ({
                     </p>
                   )}
                 </div>
-              )}
+              ) : !isSecureContext ? (
+                <div className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-[11px] text-amber-900 space-y-1">
+                  <p className="font-bold">Physical Web NFC requires HTTPS on mobile browsers</p>
+                  <p className="leading-relaxed">
+                    Open HealthVault over <code className="font-mono bg-white px-1 rounded">https://</code> on Android Chrome to tap physical NFC cards. Simulated NFC taps below still sync live to your paired Mac.
+                  </p>
+                </div>
+              ) : null}
 
               {/* Virtual Hardware Simulator (Judges Testing Sandbox) */}
               <div className="p-4 rounded-2xl border-2 border-dashed border-charcoal-200 space-y-3 bg-surface hover:border-emerald-300 transition-colors">
@@ -460,6 +523,17 @@ export const NfcModal: React.FC<NfcModalProps> = ({
                   <span className="text-charcoal-500">Updated Remaining Stock:</span>
                   <span className="font-semibold text-charcoal-900">{selectedMed.currentStock} units</span>
                 </div>
+                {syncRoomCode && (
+                  <div className="flex justify-between items-center pt-1 border-t border-charcoal-200/70">
+                    <span className="text-charcoal-500 flex items-center space-x-1">
+                      <Laptop className="w-3 h-3 text-emerald-700" />
+                      <span>Cross-Device Sync:</span>
+                    </span>
+                    <span className="font-semibold text-emerald-800">
+                      {syncStatus === 'offline' ? `Queued (${syncRoomCode})` : `Synced to ${syncRoomCode}`}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {undoSuccess ? (

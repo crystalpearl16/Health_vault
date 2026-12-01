@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from routes.chat import router as chat_router
 from routes.admin import router as admin_router
+from routes.sync import router as sync_router
 import rag_service
 import medlineplus
 
@@ -40,6 +41,7 @@ app.add_middleware(
 
 app.include_router(chat_router)
 app.include_router(admin_router)
+app.include_router(sync_router)
 
 @app.on_event("startup")
 def startup_event():

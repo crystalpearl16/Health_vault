@@ -10,18 +10,23 @@ import {
   Radio,
   Lock,
   Database,
-  Phone
+  Phone,
+  Smartphone
 } from 'lucide-react';
 import { UserProfile } from '../types';
 import { DemoProfileType } from '../db/demoData';
 import { isWebCryptoAvailable } from '../utils/crypto';
 import { isWebNfcSupported } from '../utils/nfc';
+import { SyncConnectionState } from '../utils/syncEngine';
 
 interface SettingsViewProps {
   user: UserProfile | null;
   onUpdateProfile: (user: UserProfile) => Promise<void>;
   onLoadDemoData: (profileType?: DemoProfileType) => Promise<void>;
   onResetData: () => Promise<void>;
+  syncRoomCode?: string;
+  syncStatus?: SyncConnectionState;
+  onOpenSyncModal?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -29,6 +34,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateProfile,
   onLoadDemoData,
   onResetData,
+  syncRoomCode,
+  syncStatus,
+  onOpenSyncModal,
 }) => {
   const [fullName, setFullName] = useState(user?.fullName || 'Ananya Sharma');
   const [age, setAge] = useState(user?.age || 32);
@@ -251,6 +259,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
                 <span className="text-charcoal-700 font-medium">{backendStatus}</span>
               </div>
+
+              {onOpenSyncModal && (
+                <div className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80">
+                  <span className="flex items-center space-x-2 text-emerald-950 font-medium">
+                    <Smartphone className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>
+                      Phone ↔ Mac Sync ({syncRoomCode || 'HV-SYNC'}) ·{' '}
+                      <strong className="capitalize">{syncStatus || 'connected'}</strong>
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenSyncModal}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-bold transition-colors"
+                  >
+                    Pair / QR
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

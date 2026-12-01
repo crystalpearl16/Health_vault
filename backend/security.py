@@ -115,18 +115,20 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     Enforces IP-based sliding window rate limits across API endpoints.
     """
     async def dispatch(self, request: Request, call_next):
-        # Skip rate limiting for static documentation / open api schemas
-        if request.url.path in ["/docs", "/redoc", "/openapi.json"]:
+        # Skip rate limiting for static documentation / open api schemas / SSE streams
+        if request.url.path in ["/docs", "/redoc", "/openapi.json"] or request.url.path.endswith("/stream"):
             return await call_next(request)
 
         client_ip = request.client.host if request.client else "127.0.0.1"
         path = request.url.path
 
-        # Stricter limit on AI chat inference & admin uploads
+        # Stricter limit on AI chat inference & admin uploads; generous limit for live device sync
         if path.startswith("/api/chat") and request.method == "POST":
             max_req = int(os.getenv("RATE_LIMIT_CHAT", "30"))  # 30 req/min
         elif path.startswith("/api/admin"):
             max_req = int(os.getenv("RATE_LIMIT_ADMIN", "20"))  # 20 req/min
+        elif path.startswith("/api/sync"):
+            max_req = int(os.getenv("RATE_LIMIT_SYNC", "600"))  # 600 req/min for cross-device sync
         else:
             max_req = int(os.getenv("RATE_LIMIT_GLOBAL", "120"))  # 120 req/min
 
