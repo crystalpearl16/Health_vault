@@ -11,6 +11,8 @@ import {
   Settings,
   Bot,
   Watch,
+  ClipboardList,
+  Stethoscope,
   X
 } from 'lucide-react';
 import { RotatingLogo } from '../components/RotatingLogo';
@@ -22,6 +24,7 @@ export type NavItemKey =
   | 'stock'
   | 'insights'
   | 'trackers'
+  | 'medical_history'
   | 'chatbot'
   | 'caregiver'
   | 'teleconsultation'
@@ -33,6 +36,7 @@ interface SidebarProps {
   onTabChange: (tab: NavItemKey) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  onSwitchToDoctor?: () => void;
 }
 
 export const NAV_ITEMS: { key: NavItemKey; label: string; icon: React.FC<{ className?: string }> }[] = [
@@ -42,6 +46,7 @@ export const NAV_ITEMS: { key: NavItemKey; label: string; icon: React.FC<{ class
   { key: 'stock', label: 'Stock Monitor', icon: Package },
   { key: 'insights', label: 'Health Insights', icon: LineChart },
   { key: 'trackers', label: 'Health Trackers', icon: Watch },
+  { key: 'medical_history', label: 'My Medical History', icon: ClipboardList },
   { key: 'chatbot', label: 'Symptom Chatbot', icon: Bot },
   { key: 'caregiver', label: 'Caregiver', icon: HeartHandshake },
   { key: 'teleconsultation', label: 'Teleconsultation', icon: Video },
@@ -53,7 +58,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onTabChange,
   mobileOpen,
-  onCloseMobile
+  onCloseMobile,
+  onSwitchToDoctor
 }) => {
   return (
     <>
@@ -134,8 +140,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </nav>
 
-        {/* Privacy badge at footer */}
-        <div className="p-4 border-t border-charcoal-100 bg-background/50">
+        {/* Privacy badge & Doctor Portal switcher at footer */}
+        <div className="p-4 border-t border-charcoal-100 bg-background/50 space-y-2.5">
+          {onSwitchToDoctor && (
+            <button
+              onClick={() => {
+                onCloseMobile();
+                onSwitchToDoctor();
+              }}
+              className="w-full py-1.5 px-2.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 text-[11px] font-semibold flex items-center justify-center space-x-1.5 transition-all shadow-xs"
+              title="Switch to Verified Doctor Portal"
+            >
+              <Stethoscope className="w-3 h-3 text-emerald-400" />
+              <span>Doctor Portal</span>
+            </button>
+          )}
           <div className="p-3 rounded-xl bg-white border border-charcoal-100 shadow-xs">
             <div className="flex items-center space-x-2 text-xs font-semibold text-charcoal-800">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />

@@ -240,6 +240,17 @@ def init_vault_db() -> None:
         )
         c.execute(
             """
+            CREATE TABLE IF NOT EXISTS user_medical_history_sections (
+                user_id TEXT NOT NULL,
+                section TEXT NOT NULL,
+                payload_enc TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, section)
+            )
+            """
+        )
+        c.execute(
+            """
             CREATE TABLE IF NOT EXISTS user_documents (
                 id TEXT NOT NULL,
                 user_id TEXT NOT NULL,
@@ -599,6 +610,34 @@ def _read_full_vault_for_user(conn: sqlite3.Connection, current_user: Dict[str, 
     ]
 
     c.execute(
+        "SELECT section, payload_enc FROM user_medical_history_sections WHERE user_id = ?",
+        (user_id,),
+    )
+    history_sections: Dict[str, Any] = {
+        "medicalConditions": [],
+        "surgeries": [],
+        "medicationHistory": [],
+        "allergies": [],
+        "familyHistory": [],
+        "uploadedReports": [],
+        "bloodPressureReadings": [],
+        "glucoseReadings": [],
+        "heartRateReadings": [],
+        "activityRecords": [],
+        "aiConversations": [],
+    }
+    for sec_key, enc_val in c.fetchall():
+        if sec_key in history_sections and enc_val:
+            try:
+                decoded = _dec(enc_val, user_id)
+                if decoded:
+                    parsed = json.loads(decoded)
+                    if isinstance(parsed, list):
+                        history_sections[sec_key] = parsed
+            except Exception:
+                pass
+
+    c.execute(
         "SELECT version, updated_at, updated_by FROM vault_state_meta WHERE user_id = ?",
         (user_id,),
     )
@@ -619,6 +658,7 @@ def _read_full_vault_for_user(conn: sqlite3.Connection, current_user: Dict[str, 
             or documents
             or health_trackers
             or chat_history
+            or any(history_sections.values())
         ),
         "userId": user_id,
         "version": version,
@@ -638,6 +678,7 @@ def _read_full_vault_for_user(conn: sqlite3.Connection, current_user: Dict[str, 
             "biometrics": biometrics,
             "chatHistory": chat_history,
             "preferences": preferences,
+            **history_sections,
         },
         "documents": documents,
     }
@@ -960,6 +1001,32 @@ def _write_full_vault_for_user(
             """,
             (user_id, json.dumps(snapshot["preferences"]), now_iso),
         )
+
+    for sec_key in (
+        "medicalConditions",
+        "surgeries",
+        "medicationHistory",
+        "allergies",
+        "familyHistory",
+        "uploadedReports",
+        "bloodPressureReadings",
+        "glucoseReadings",
+        "heartRateReadings",
+        "activityRecords",
+        "aiConversations",
+    ):
+        if sec_key in snapshot and isinstance(snapshot[sec_key], list):
+            enc_payload = _enc(json.dumps(snapshot[sec_key]), user_id) or ""
+            c.execute(
+                """
+                INSERT INTO user_medical_history_sections (user_id, section, payload_enc, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id, section) DO UPDATE SET
+                    payload_enc = excluded.payload_enc,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, sec_key, enc_payload, now_iso),
+            )
 
     c.execute("SELECT version FROM vault_state_meta WHERE user_id = ?", (user_id,))
     meta_row = c.fetchone()

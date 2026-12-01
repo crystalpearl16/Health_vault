@@ -9,6 +9,17 @@ import {
   DailyIssueLog,
   EscalationEvent,
   BiometricTelemetry,
+  MedicalConditionRecord,
+  SurgeryRecord,
+  MedicationHistoryRecord,
+  AllergyRecord,
+  FamilyHistoryRecord,
+  UploadedReportRecord,
+  BloodPressureRecord,
+  GlucoseRecord,
+  HeartRateRecord,
+  ActivityRecord,
+  AiConversationEntry,
 } from '../types';
 
 export type DemoProfileType = 'green' | 'red';
@@ -25,6 +36,8 @@ export const SAMPLE_USER: UserProfile = {
   createdAt: new Date(Date.now() - 30 * 86400000).toISOString(),
   onboarded: true,
   demoProfileType: 'green',
+  aiHistoryConsent: true,
+  aiHistoryConsentUpdatedAt: new Date(Date.now() - 7 * 86400000).toISOString(),
 };
 
 export const SAMPLE_CAREGIVER: CaregiverConfig = {
@@ -217,6 +230,8 @@ export const RED_SAMPLE_USER: UserProfile = {
   createdAt: new Date(Date.now() - 45 * 86400000).toISOString(),
   onboarded: true,
   demoProfileType: 'red',
+  aiHistoryConsent: true,
+  aiHistoryConsentUpdatedAt: new Date(Date.now() - 7 * 86400000).toISOString(),
 };
 
 export const RED_SAMPLE_CAREGIVER: CaregiverConfig = {
@@ -489,8 +504,461 @@ const RED_BIOMETRICS: BiometricTelemetry = {
 };
 
 /* ================================================================== */
-/* Seeding & Reset Functions                                          */
+/* Existing Two-Patient Canonical Bundles & Multi-Patient Caching     */
 /* ================================================================== */
+
+export interface ExistingPatientBundle {
+  user: UserProfile;
+  caregiver: CaregiverConfig;
+  medications: Medication[];
+  doseEvents: DoseEvent[];
+  escalationEvents: EscalationEvent[];
+  consultations: ConsultationBooking[];
+  recordSharingConsents: RecordSharingConsent[];
+  dailyIssues: DailyIssueLog[];
+  conditions: MedicalConditionRecord[];
+  surgeries: SurgeryRecord[];
+  medicationHistory: MedicationHistoryRecord[];
+  allergies: AllergyRecord[];
+  familyHistory: FamilyHistoryRecord[];
+  reports: UploadedReportRecord[];
+  bloodPressureReadings: BloodPressureRecord[];
+  glucoseReadings: GlucoseRecord[];
+  heartRateReadings: HeartRateRecord[];
+  activityRecords: ActivityRecord[];
+  aiConversations: AiConversationEntry[];
+}
+
+const PATIENT_CACHE_PREFIX = 'hv_patient_bundle_cache_';
+
+export function getBaseDemoBundle(profileType: DemoProfileType): ExistingPatientBundle {
+  const isRed = profileType === 'red';
+  const nowIso = new Date().toISOString();
+  const todayDate = nowIso.split('T')[0];
+
+  if (isRed) {
+    return {
+      user: RED_SAMPLE_USER,
+      caregiver: RED_SAMPLE_CAREGIVER,
+      medications: RED_SAMPLE_MEDICATIONS,
+      doseEvents: generateRedPastDoseEvents(),
+      escalationEvents: RED_ESCALATION_EVENTS,
+      consultations: RED_CONSULTATIONS,
+      recordSharingConsents: [RED_CONSENT],
+      dailyIssues: RED_DAILY_ISSUES,
+      conditions: [
+        {
+          id: 'cond-red-1',
+          userId: 'user-vikram-02',
+          name: 'Type 2 Diabetes Mellitus',
+          status: 'active',
+          diagnosedDate: '2021-05-10',
+          notes: 'Managed with Metformin XR; watch for post-meal glucose spikes.',
+          source: 'clinician_verified',
+          recordedDate: '2021-05-10',
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+        {
+          id: 'cond-red-2',
+          userId: 'user-vikram-02',
+          name: 'Hypertension (High Blood Pressure)',
+          status: 'active',
+          diagnosedDate: '2020-02-14',
+          notes: 'Prescribed Amlodipine 5mg daily.',
+          source: 'clinician_verified',
+          recordedDate: '2020-02-14',
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+        {
+          id: 'cond-red-3',
+          userId: 'user-vikram-02',
+          name: 'Coronary Artery Disease (Mild)',
+          status: 'previous',
+          diagnosedDate: '2022-08-19',
+          notes: 'Evaluated after exertional chest discomfort; follow-up cardiology yearly.',
+          source: 'clinician_verified',
+          recordedDate: '2022-08-19',
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+      ],
+      surgeries: [
+        {
+          id: 'surg-red-1',
+          userId: 'user-vikram-02',
+          procedure: 'Coronary Angiography & Stent Placement (LAD)',
+          facility: 'Metro Heart & Vascular Center',
+          date: '2022-09-02',
+          notes: 'Prior cardiac hospitalization; aspirin/statin advised.',
+          source: 'clinician_verified',
+          recordedDate: '2022-09-02',
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+      ],
+      medicationHistory: [],
+      allergies: [
+        {
+          id: 'allergy-red-1',
+          userId: 'user-vikram-02',
+          allergen: 'Sulfonamides (Sulfa drugs)',
+          reaction: 'Widespread skin rash and itching',
+          severity: 'moderate',
+          source: 'clinician_verified',
+          recordedDate: '2019-11-05',
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+      ],
+      familyHistory: [
+        {
+          id: 'fam-red-1',
+          userId: 'user-vikram-02',
+          relation: 'Father',
+          condition: 'Coronary Artery Disease & Type 2 Diabetes',
+          ageAtOnset: '54',
+          notes: 'Early cardiac event history.',
+          source: 'patient_reported',
+          recordedDate: '2020-02-14',
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+      ],
+      reports: [
+        {
+          id: 'rep-red-1',
+          userId: 'user-vikram-02',
+          title: 'HbA1c & Lipid Panel Lab Report',
+          reportType: 'Lab Report',
+          reportDate: todayDate,
+          summaryText: 'HbA1c 8.1% (above target <7.0%), fasting glucose 186 mg/dL, LDL 118 mg/dL.',
+          extractedText: 'HbA1c: 8.1%. Fasting Blood Glucose: 186 mg/dL. Total Cholesterol: 205 mg/dL. LDL: 118 mg/dL.',
+          source: 'lab_report',
+          recordedDate: todayDate,
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+      ],
+      bloodPressureReadings: [
+        {
+          id: 'bp-red-1',
+          userId: 'user-vikram-02',
+          systolic: 152,
+          diastolic: 94,
+          pulse: 82,
+          measuredAt: nowIso,
+          notes: 'Morning check before Amlodipine (stock depleted).',
+          source: 'patient_reported',
+          recordedDate: todayDate,
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+      ],
+      glucoseReadings: [
+        {
+          id: 'glu-red-1',
+          userId: 'user-vikram-02',
+          valueMgDl: 218,
+          context: 'post_meal',
+          measuredAt: nowIso,
+          notes: '2 hours post-lunch reading.',
+          source: 'wearable_sync',
+          recordedDate: todayDate,
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+      ],
+      heartRateReadings: [
+        {
+          id: 'hr-red-1',
+          userId: 'user-vikram-02',
+          bpm: 84,
+          context: 'resting',
+          measuredAt: nowIso,
+          source: 'wearable_sync',
+          recordedDate: todayDate,
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+      ],
+      activityRecords: [
+        {
+          id: 'act-red-1',
+          userId: 'user-vikram-02',
+          steps: 3410,
+          durationMinutes: 22,
+          activityType: 'Light Walking',
+          recordedDate: todayDate,
+          source: 'wearable_sync',
+          verificationStatus: 'verified',
+          updatedAt: nowIso,
+        },
+      ],
+      aiConversations: [],
+    };
+  }
+
+  return {
+    user: SAMPLE_USER,
+    caregiver: SAMPLE_CAREGIVER,
+    medications: SAMPLE_MEDICATIONS,
+    doseEvents: generatePastDoseEvents(),
+    escalationEvents: [],
+    consultations: SAMPLE_CONSULTATIONS,
+    recordSharingConsents: [SAMPLE_CONSENT],
+    dailyIssues: SAMPLE_DAILY_ISSUES,
+    conditions: [
+      {
+        id: 'cond-green-1',
+        userId: 'user-ananya-01',
+        name: 'Seasonal Vitamin D Deficiency',
+        status: 'active',
+        diagnosedDate: '2024-01-12',
+        notes: 'Taking Vitamin D3 2000 IU daily.',
+        source: 'clinician_verified',
+        recordedDate: '2024-01-12',
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+      {
+        id: 'cond-green-2',
+        userId: 'user-ananya-01',
+        name: 'Episodic Tension Headache & Mild Migraine',
+        status: 'previous',
+        diagnosedDate: '2023-06-18',
+        notes: 'Triggered by dehydration and extended screen hours.',
+        source: 'clinician_verified',
+        recordedDate: '2023-06-18',
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+    ],
+    surgeries: [
+      {
+        id: 'surg-green-1',
+        userId: 'user-ananya-01',
+        procedure: 'Appendectomy (Laparoscopic)',
+        facility: 'St. Jude Medical Institute',
+        date: '2018-04-10',
+        notes: 'Uncomplicated recovery.',
+        source: 'clinician_verified',
+        recordedDate: '2018-04-10',
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+    ],
+    medicationHistory: [
+      {
+        id: 'mhist-green-1',
+        userId: 'user-ananya-01',
+        name: 'Sumatriptan',
+        dosageStrength: '50 mg',
+        status: 'previous',
+        instructions: 'Previously used PRN for acute migraine episodes in 2023.',
+        source: 'prescription',
+        recordedDate: '2023-07-01',
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+    ],
+    allergies: [
+      {
+        id: 'allergy-green-1',
+        userId: 'user-ananya-01',
+        allergen: 'Penicillin',
+        reaction: 'Skin hives and mild itching',
+        severity: 'moderate',
+        source: 'clinician_verified',
+        recordedDate: '2019-03-22',
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+    ],
+    familyHistory: [
+      {
+        id: 'fam-green-1',
+        userId: 'user-ananya-01',
+        relation: 'Mother',
+        condition: 'Migraine Headaches',
+        ageAtOnset: '28',
+        notes: 'Responsive to hydration and sleep regularity.',
+        source: 'patient_reported',
+        recordedDate: '2023-06-18',
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+    ],
+    reports: [
+      {
+        id: 'rep-green-1',
+        userId: 'user-ananya-01',
+        title: 'Annual Wellness Blood Panel',
+        reportType: 'Lab Report',
+        reportDate: todayDate,
+        summaryText: 'CBC normal, Fasting glucose 91 mg/dL, Vitamin D 31 ng/mL (improving on supplementation).',
+        extractedText: 'Hemoglobin: 13.1 g/dL. Fasting Glucose: 91 mg/dL. 25-OH Vitamin D: 31 ng/mL.',
+        source: 'lab_report',
+        recordedDate: todayDate,
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+    ],
+    bloodPressureReadings: [
+      {
+        id: 'bp-green-1',
+        userId: 'user-ananya-01',
+        systolic: 116,
+        diastolic: 74,
+        pulse: 64,
+        measuredAt: nowIso,
+        source: 'patient_reported',
+        recordedDate: todayDate,
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+    ],
+    glucoseReadings: [
+      {
+        id: 'glu-green-1',
+        userId: 'user-ananya-01',
+        valueMgDl: 92,
+        context: 'fasting',
+        measuredAt: nowIso,
+        source: 'wearable_sync',
+        recordedDate: todayDate,
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+    ],
+    heartRateReadings: [
+      {
+        id: 'hr-green-1',
+        userId: 'user-ananya-01',
+        bpm: 64,
+        context: 'resting',
+        measuredAt: nowIso,
+        source: 'wearable_sync',
+        recordedDate: todayDate,
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+    ],
+    activityRecords: [
+      {
+        id: 'act-green-1',
+        userId: 'user-ananya-01',
+        steps: 8420,
+        durationMinutes: 52,
+        activityType: 'Brisk Walking',
+        recordedDate: todayDate,
+        source: 'wearable_sync',
+        verificationStatus: 'verified',
+        updatedAt: nowIso,
+      },
+    ],
+    aiConversations: [],
+  };
+}
+
+export async function readActiveDexieBundle(): Promise<ExistingPatientBundle | null> {
+  const users = await db.userProfile.toArray();
+  const activeUser = users[0];
+  if (!activeUser) return null;
+  const uid = activeUser.id;
+  const [
+    medications,
+    doseEvents,
+    caregivers,
+    escalationEvents,
+    consultations,
+    recordSharingConsents,
+    dailyIssues,
+    conditions,
+    surgeries,
+    medicationHistory,
+    allergies,
+    familyHistory,
+    reports,
+    bloodPressureReadings,
+    glucoseReadings,
+    heartRateReadings,
+    activityRecords,
+    aiConversations,
+  ] = await Promise.all([
+    db.medications.toArray(),
+    db.doseEvents.toArray(),
+    db.caregiver.toArray(),
+    db.escalationEvents.toArray(),
+    db.consultations.toArray(),
+    db.recordSharingConsents.toArray(),
+    db.dailyIssues.toArray(),
+    db.medicalConditions.where('userId').equals(uid).toArray(),
+    db.surgeries.where('userId').equals(uid).toArray(),
+    db.medicationHistory.where('userId').equals(uid).toArray(),
+    db.allergies.where('userId').equals(uid).toArray(),
+    db.familyHistory.where('userId').equals(uid).toArray(),
+    db.uploadedReports.where('userId').equals(uid).toArray(),
+    db.bloodPressureReadings.where('userId').equals(uid).toArray(),
+    db.glucoseReadings.where('userId').equals(uid).toArray(),
+    db.heartRateReadings.where('userId').equals(uid).toArray(),
+    db.activityRecords.where('userId').equals(uid).toArray(),
+    db.aiConversations.where('userId').equals(uid).toArray(),
+  ]);
+
+  return {
+    user: activeUser,
+    caregiver: caregivers[0] || (activeUser.demoProfileType === 'red' ? RED_SAMPLE_CAREGIVER : SAMPLE_CAREGIVER),
+    medications,
+    doseEvents,
+    escalationEvents,
+    consultations,
+    recordSharingConsents,
+    dailyIssues,
+    conditions,
+    surgeries,
+    medicationHistory,
+    allergies,
+    familyHistory,
+    reports,
+    bloodPressureReadings,
+    glucoseReadings,
+    heartRateReadings,
+    activityRecords,
+    aiConversations,
+  };
+}
+
+export function saveCachedPatientBundle(bundle: ExistingPatientBundle): void {
+  try {
+    localStorage.setItem(`${PATIENT_CACHE_PREFIX}${bundle.user.id}`, JSON.stringify(bundle));
+  } catch {
+    // Ignore quota errors (e.g., very large reports stay in Dexie)
+  }
+}
+
+function loadCachedPatientBundle(patientId: string): ExistingPatientBundle | null {
+  try {
+    const raw = localStorage.getItem(`${PATIENT_CACHE_PREFIX}${patientId}`);
+    return raw ? (JSON.parse(raw) as ExistingPatientBundle) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getExistingPatientBundle(profileType: DemoProfileType): Promise<ExistingPatientBundle> {
+  const targetId = profileType === 'red' ? RED_SAMPLE_USER.id : SAMPLE_USER.id;
+  const live = await readActiveDexieBundle();
+  if (live && live.user.id === targetId) {
+    return live;
+  }
+  const cached = loadCachedPatientBundle(targetId);
+  if (cached) {
+    return cached;
+  }
+  return getBaseDemoBundle(profileType);
+}
 
 export async function seedDemoData(force = false, profileType: DemoProfileType = 'green') {
   const existingUsers = await db.userProfile.toArray();
@@ -498,7 +966,16 @@ export async function seedDemoData(force = false, profileType: DemoProfileType =
     return;
   }
 
+  // Preserve any edits on the outgoing patient profile before switching
+  const currentLive = await readActiveDexieBundle();
+  if (currentLive) {
+    saveCachedPatientBundle(currentLive);
+  }
+
   const isRed = profileType === 'red';
+  const targetId = isRed ? RED_SAMPLE_USER.id : SAMPLE_USER.id;
+  const cachedTarget = loadCachedPatientBundle(targetId);
+  const bundle = cachedTarget || getBaseDemoBundle(profileType);
 
   await db.transaction(
     'rw',
@@ -512,6 +989,17 @@ export async function seedDemoData(force = false, profileType: DemoProfileType =
       db.recordSharingConsents,
       db.stockAdjustments,
       db.dailyIssues,
+      db.medicalConditions,
+      db.surgeries,
+      db.medicationHistory,
+      db.allergies,
+      db.familyHistory,
+      db.uploadedReports,
+      db.bloodPressureReadings,
+      db.glucoseReadings,
+      db.heartRateReadings,
+      db.activityRecords,
+      db.aiConversations,
     ],
     async () => {
       await db.userProfile.clear();
@@ -524,24 +1012,39 @@ export async function seedDemoData(force = false, profileType: DemoProfileType =
       await db.stockAdjustments.clear();
       await db.dailyIssues.clear();
 
-      if (isRed) {
-        await db.userProfile.put(RED_SAMPLE_USER);
-        await db.caregiver.put(RED_SAMPLE_CAREGIVER);
-        await db.medications.bulkPut(RED_SAMPLE_MEDICATIONS);
-        await db.doseEvents.bulkPut(generateRedPastDoseEvents());
-        await db.escalationEvents.bulkPut(RED_ESCALATION_EVENTS);
-        await db.consultations.bulkPut(RED_CONSULTATIONS);
-        await db.recordSharingConsents.put(RED_CONSENT);
-        await db.dailyIssues.bulkPut(RED_DAILY_ISSUES);
-      } else {
-        await db.userProfile.put(SAMPLE_USER);
-        await db.caregiver.put(SAMPLE_CAREGIVER);
-        await db.medications.bulkPut(SAMPLE_MEDICATIONS);
-        await db.doseEvents.bulkPut(generatePastDoseEvents());
-        await db.consultations.bulkPut(SAMPLE_CONSULTATIONS);
-        await db.recordSharingConsents.put(SAMPLE_CONSENT);
-        await db.dailyIssues.bulkPut(SAMPLE_DAILY_ISSUES);
-      }
+      await db.userProfile.put(bundle.user);
+      await db.caregiver.put(bundle.caregiver);
+      if (bundle.medications.length) await db.medications.bulkPut(bundle.medications);
+      if (bundle.doseEvents.length) await db.doseEvents.bulkPut(bundle.doseEvents);
+      if (bundle.escalationEvents.length) await db.escalationEvents.bulkPut(bundle.escalationEvents);
+      if (bundle.consultations.length) await db.consultations.bulkPut(bundle.consultations);
+      if (bundle.recordSharingConsents.length) await db.recordSharingConsents.bulkPut(bundle.recordSharingConsents);
+      if (bundle.dailyIssues.length) await db.dailyIssues.bulkPut(bundle.dailyIssues);
+
+      // Partitioned by userId — replace only this patient's records cleanly
+      await db.medicalConditions.where('userId').equals(targetId).delete();
+      await db.surgeries.where('userId').equals(targetId).delete();
+      await db.medicationHistory.where('userId').equals(targetId).delete();
+      await db.allergies.where('userId').equals(targetId).delete();
+      await db.familyHistory.where('userId').equals(targetId).delete();
+      await db.uploadedReports.where('userId').equals(targetId).delete();
+      await db.bloodPressureReadings.where('userId').equals(targetId).delete();
+      await db.glucoseReadings.where('userId').equals(targetId).delete();
+      await db.heartRateReadings.where('userId').equals(targetId).delete();
+      await db.activityRecords.where('userId').equals(targetId).delete();
+      await db.aiConversations.where('userId').equals(targetId).delete();
+
+      if (bundle.conditions.length) await db.medicalConditions.bulkPut(bundle.conditions);
+      if (bundle.surgeries.length) await db.surgeries.bulkPut(bundle.surgeries);
+      if (bundle.medicationHistory.length) await db.medicationHistory.bulkPut(bundle.medicationHistory);
+      if (bundle.allergies.length) await db.allergies.bulkPut(bundle.allergies);
+      if (bundle.familyHistory.length) await db.familyHistory.bulkPut(bundle.familyHistory);
+      if (bundle.reports.length) await db.uploadedReports.bulkPut(bundle.reports);
+      if (bundle.bloodPressureReadings.length) await db.bloodPressureReadings.bulkPut(bundle.bloodPressureReadings);
+      if (bundle.glucoseReadings.length) await db.glucoseReadings.bulkPut(bundle.glucoseReadings);
+      if (bundle.heartRateReadings.length) await db.heartRateReadings.bulkPut(bundle.heartRateReadings);
+      if (bundle.activityRecords.length) await db.activityRecords.bulkPut(bundle.activityRecords);
+      if (bundle.aiConversations.length) await db.aiConversations.bulkPut(bundle.aiConversations);
     }
   );
 
@@ -552,6 +1055,10 @@ export async function seedDemoData(force = false, profileType: DemoProfileType =
 }
 
 export async function resetDatabase() {
+  try {
+    localStorage.removeItem(`${PATIENT_CACHE_PREFIX}${SAMPLE_USER.id}`);
+    localStorage.removeItem(`${PATIENT_CACHE_PREFIX}${RED_SAMPLE_USER.id}`);
+  } catch {}
   await db.transaction(
     'rw',
     [
@@ -566,6 +1073,17 @@ export async function resetDatabase() {
       db.dailyIssues,
       db.chatHistory,
       db.appKv,
+      db.medicalConditions,
+      db.surgeries,
+      db.medicationHistory,
+      db.allergies,
+      db.familyHistory,
+      db.uploadedReports,
+      db.bloodPressureReadings,
+      db.glucoseReadings,
+      db.heartRateReadings,
+      db.activityRecords,
+      db.aiConversations,
     ],
     async () => {
       await db.userProfile.clear();
@@ -579,6 +1097,17 @@ export async function resetDatabase() {
       await db.dailyIssues.clear();
       await db.chatHistory.clear();
       await db.appKv.clear();
+      await db.medicalConditions.clear();
+      await db.surgeries.clear();
+      await db.medicationHistory.clear();
+      await db.allergies.clear();
+      await db.familyHistory.clear();
+      await db.uploadedReports.clear();
+      await db.bloodPressureReadings.clear();
+      await db.glucoseReadings.clear();
+      await db.heartRateReadings.clear();
+      await db.activityRecords.clear();
+      await db.aiConversations.clear();
     }
   );
 }

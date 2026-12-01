@@ -13,6 +13,17 @@ import {
   BiometricTelemetry,
   PersistedChatMessage,
   UserPreferences,
+  MedicalConditionRecord,
+  SurgeryRecord,
+  MedicationHistoryRecord,
+  AllergyRecord,
+  FamilyHistoryRecord,
+  UploadedReportRecord,
+  BloodPressureRecord,
+  GlucoseRecord,
+  HeartRateRecord,
+  ActivityRecord,
+  AiConversationEntry
 } from '../types';
 
 export interface SyncSnapshot {
@@ -29,6 +40,17 @@ export interface SyncSnapshot {
   biometrics?: BiometricTelemetry | null;
   chatHistory?: PersistedChatMessage[];
   preferences?: UserPreferences;
+  medicalConditions?: MedicalConditionRecord[];
+  surgeries?: SurgeryRecord[];
+  medicationHistory?: MedicationHistoryRecord[];
+  allergies?: AllergyRecord[];
+  familyHistory?: FamilyHistoryRecord[];
+  uploadedReports?: UploadedReportRecord[];
+  bloodPressureReadings?: BloodPressureRecord[];
+  glucoseReadings?: GlucoseRecord[];
+  heartRateReadings?: HeartRateRecord[];
+  activityRecords?: ActivityRecord[];
+  aiConversations?: AiConversationEntry[];
 }
 
 export interface SyncEventMetadata {
@@ -223,6 +245,17 @@ export async function exportDbSnapshot(): Promise<SyncSnapshot> {
     dailyIssues,
     chatHistory,
     kvRows,
+    medicalConditions,
+    surgeries,
+    medicationHistory,
+    allergies,
+    familyHistory,
+    uploadedReports,
+    bloodPressureReadings,
+    glucoseReadings,
+    heartRateReadings,
+    activityRecords,
+    aiConversations,
   ] = await Promise.all([
     db.userProfile.toArray(),
     db.medications.toArray(),
@@ -235,6 +268,17 @@ export async function exportDbSnapshot(): Promise<SyncSnapshot> {
     db.dailyIssues.toArray(),
     db.chatHistory.toArray(),
     db.appKv.toArray(),
+    db.medicalConditions.toArray(),
+    db.surgeries.toArray(),
+    db.medicationHistory.toArray(),
+    db.allergies.toArray(),
+    db.familyHistory.toArray(),
+    db.uploadedReports.toArray(),
+    db.bloodPressureReadings.toArray(),
+    db.glucoseReadings.toArray(),
+    db.heartRateReadings.toArray(),
+    db.activityRecords.toArray(),
+    db.aiConversations.toArray(),
   ]);
 
   const kvMap = new Map(kvRows.map((r) => [r.key, r.value]));
@@ -253,6 +297,17 @@ export async function exportDbSnapshot(): Promise<SyncSnapshot> {
     biometrics: kvMap.get('biometrics') ?? null,
     chatHistory,
     preferences: kvMap.get('preferences') ?? {},
+    medicalConditions,
+    surgeries,
+    medicationHistory,
+    allergies,
+    familyHistory,
+    uploadedReports,
+    bloodPressureReadings,
+    glucoseReadings,
+    heartRateReadings,
+    activityRecords,
+    aiConversations,
   };
 }
 
@@ -271,6 +326,17 @@ export async function importDbSnapshot(snapshot: Partial<SyncSnapshot>): Promise
       db.dailyIssues,
       db.chatHistory,
       db.appKv,
+      db.medicalConditions,
+      db.surgeries,
+      db.medicationHistory,
+      db.allergies,
+      db.familyHistory,
+      db.uploadedReports,
+      db.bloodPressureReadings,
+      db.glucoseReadings,
+      db.heartRateReadings,
+      db.activityRecords,
+      db.aiConversations,
     ],
     async () => {
       if (Array.isArray(snapshot.userProfile)) {
@@ -327,6 +393,50 @@ export async function importDbSnapshot(snapshot: Partial<SyncSnapshot>): Promise
       }
       if (snapshot.preferences !== undefined) {
         await db.appKv.put({ key: 'preferences', value: snapshot.preferences });
+      }
+      if (Array.isArray(snapshot.medicalConditions)) {
+        await db.medicalConditions.clear();
+        if (snapshot.medicalConditions.length) await db.medicalConditions.bulkPut(snapshot.medicalConditions);
+      }
+      if (Array.isArray(snapshot.surgeries)) {
+        await db.surgeries.clear();
+        if (snapshot.surgeries.length) await db.surgeries.bulkPut(snapshot.surgeries);
+      }
+      if (Array.isArray(snapshot.medicationHistory)) {
+        await db.medicationHistory.clear();
+        if (snapshot.medicationHistory.length) await db.medicationHistory.bulkPut(snapshot.medicationHistory);
+      }
+      if (Array.isArray(snapshot.allergies)) {
+        await db.allergies.clear();
+        if (snapshot.allergies.length) await db.allergies.bulkPut(snapshot.allergies);
+      }
+      if (Array.isArray(snapshot.familyHistory)) {
+        await db.familyHistory.clear();
+        if (snapshot.familyHistory.length) await db.familyHistory.bulkPut(snapshot.familyHistory);
+      }
+      if (Array.isArray(snapshot.uploadedReports)) {
+        await db.uploadedReports.clear();
+        if (snapshot.uploadedReports.length) await db.uploadedReports.bulkPut(snapshot.uploadedReports);
+      }
+      if (Array.isArray(snapshot.bloodPressureReadings)) {
+        await db.bloodPressureReadings.clear();
+        if (snapshot.bloodPressureReadings.length) await db.bloodPressureReadings.bulkPut(snapshot.bloodPressureReadings);
+      }
+      if (Array.isArray(snapshot.glucoseReadings)) {
+        await db.glucoseReadings.clear();
+        if (snapshot.glucoseReadings.length) await db.glucoseReadings.bulkPut(snapshot.glucoseReadings);
+      }
+      if (Array.isArray(snapshot.heartRateReadings)) {
+        await db.heartRateReadings.clear();
+        if (snapshot.heartRateReadings.length) await db.heartRateReadings.bulkPut(snapshot.heartRateReadings);
+      }
+      if (Array.isArray(snapshot.activityRecords)) {
+        await db.activityRecords.clear();
+        if (snapshot.activityRecords.length) await db.activityRecords.bulkPut(snapshot.activityRecords);
+      }
+      if (Array.isArray(snapshot.aiConversations)) {
+        await db.aiConversations.clear();
+        if (snapshot.aiConversations.length) await db.aiConversations.bulkPut(snapshot.aiConversations);
       }
     }
   );

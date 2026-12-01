@@ -16,23 +16,60 @@ import {
   ShieldCheck,
   HelpCircle,
   AlertTriangle,
-  RotateCcw
+  RotateCcw,
+  ClipboardList,
+  Lock
 } from 'lucide-react';
-import { DailyIssueLog, PersistedChatMessage } from '../types';
+import {
+  ActivityRecord,
+  AiConversationEntry,
+  AllergyRecord,
+  BloodPressureRecord,
+  DailyIssueLog,
+  FamilyHistoryRecord,
+  GlucoseRecord,
+  HeartRateRecord,
+  MedicalConditionRecord,
+  Medication,
+  MedicationHistoryRecord,
+  PersistedChatMessage,
+  SurgeryRecord,
+  UploadedReportRecord,
+  UserProfile,
+} from '../types';
 import {
   sendChatMessage,
   fetchChatbotStatus,
   MedicalCitation,
-  ChatbotStatusResponse
+  ChatbotStatusResponse,
+  RelevantHistoryItem,
+  PersonalHistoryPayload,
 } from '../utils/chatbotApi';
 import { EmergencyBanner } from '../components/EmergencyBanner';
 import { MedicalKnowledgeModal } from '../components/MedicalKnowledgeModal';
 import { sanitizeInput } from '../utils/sanitize';
 
 interface SymptomChatbotViewProps {
+  user?: UserProfile | null;
+  medications?: Medication[];
+  conditions?: MedicalConditionRecord[];
+  surgeries?: SurgeryRecord[];
+  medicationHistory?: MedicationHistoryRecord[];
+  allergies?: AllergyRecord[];
+  familyHistory?: FamilyHistoryRecord[];
+  reports?: UploadedReportRecord[];
+  bloodPressure?: BloodPressureRecord[];
+  glucoseReadings?: GlucoseRecord[];
+  heartRateReadings?: HeartRateRecord[];
+  activityRecords?: ActivityRecord[];
+  onToggleAiConsent?: (granted: boolean) => Promise<void>;
+  onNavigateToHistory?: () => void;
   dailyIssues: DailyIssueLog[];
   persistedMessages?: PersistedChatMessage[];
   onUpdateChatHistory?: (messages: PersistedChatMessage[]) => Promise<void>;
+  savedAiChats?: AiConversationEntry[];
+  onSaveAiChatEntry?: (entry: AiConversationEntry) => Promise<void>;
+  onToggleAiChatShare?: (entryId: string, shared: boolean) => Promise<void>;
   onAddIssue: (issue: Omit<DailyIssueLog, 'id' | 'loggedAt'>) => Promise<void>;
   onToggleDiscussed: (id: string, discussed: boolean) => Promise<void>;
   onDeleteIssue: (id: string) => Promise<void>;
@@ -48,10 +85,16 @@ interface ChatMessage {
   isAiGenerated?: boolean;
   citations?: MedicalCitation[];
   followUpQuestions?: string[];
+  relevantHistoryUsed?: RelevantHistoryItem[];
+  clinicalWarnings?: string[];
+  missingInfo?: string[];
+  contradictions?: string[];
+  historyConsentActive?: boolean;
   isEmergency?: boolean;
   emergencyDetails?: any;
   error?: string | null;
   savedToDoctorNotes?: boolean;
+  sharedWithDoctor?: boolean;
 }
 
 const QUICK_SYMPTOMS = [
@@ -82,41 +125,79 @@ const SYMPTOM_KEYWORDS: { keyword: string; label: string }[] = [
   { keyword: 'anxiety', label: 'Anxiety / Restlessness' },
 ];
 
-const DEFAULT_WELCOME_MSG: ChatMessage = {
-  id: 'welcome-1',
-  sender: 'bot',
-  text: "Hi! I'm your HealthVault Medical Information & Daily Check-in Assistant. I am grounded in verified clinical references (MedlinePlus and ICMR/WHO guidelines). Tell me any symptoms you're facing. I'll provide verified health information and help you save notes for your doctor consultation.",
-  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-};
+function createSubmissionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function upsertChatMessageById(
+  list: ChatMessage[],
+  incoming: ChatMessage
+): ChatMessage[] {
+  const idx = list.findIndex((m) => m.id === incoming.id);
+  if (idx === -1) {
+    return [...list, incoming];
+  }
+  const existing = list[idx];
+  const merged: ChatMessage = {
+    ...incoming,
+    // Preserve rich transient UI metadata when reconciled from persisted store
+    followUpQuestions: incoming.followUpQuestions ?? existing.followUpQuestions,
+    relevantHistoryUsed: incoming.relevantHistoryUsed ?? existing.relevantHistoryUsed,
+    missingInfo: incoming.missingInfo ?? existing.missingInfo,
+    contradictions: incoming.contradictions ?? existing.contradictions,
+    historyConsentActive: incoming.historyConsentActive ?? existing.historyConsentActive,
+    savedToDoctorNotes: incoming.savedToDoctorNotes ?? existing.savedToDoctorNotes,
+    emergencyDetails: incoming.emergencyDetails ?? existing.emergencyDetails,
+  };
+  const next = list.slice();
+  next[idx] = merged;
+  return next;
+}
+
+const WELCOME_TEXT =
+  "Hi! I'm your HealthVault Medical Information & Daily Check-in Assistant. I am grounded in verified clinical references (MedlinePlus and ICMR/WHO guidelines). Tell me any symptoms you're facing. I'll provide verified health information and help you save notes for your doctor consultation.";
 
 export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
+  user,
+  medications = [],
+  conditions = [],
+  surgeries = [],
+  medicationHistory = [],
+  allergies = [],
+  familyHistory = [],
+  reports = [],
+  bloodPressure = [],
+  glucoseReadings = [],
+  heartRateReadings = [],
+  activityRecords = [],
+  onToggleAiConsent,
+  onNavigateToHistory,
   dailyIssues,
-  persistedMessages,
-  onUpdateChatHistory,
+  persistedMessages: _persistedMessages,
+  onUpdateChatHistory: _onUpdateChatHistory,
+  savedAiChats = [],
+  onSaveAiChatEntry,
+  onToggleAiChatShare,
   onAddIssue,
   onToggleDiscussed,
   onDeleteIssue,
   onOpenCallNow,
 }) => {
-  const [messages, setMessages] = useState<ChatMessage[]>(
-    persistedMessages && persistedMessages.length > 0
-      ? (persistedMessages as ChatMessage[])
-      : [DEFAULT_WELCOME_MSG]
+  const [shareChatWithDoctor, setShareChatWithDoctor] = useState(false);
+  const welcomeTimestampRef = useRef<string>(
+    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
+  const buildWelcomeMessage = (): ChatMessage => ({
+    id: 'welcome-1',
+    sender: 'bot',
+    text: WELCOME_TEXT,
+    timestamp: welcomeTimestampRef.current,
+  });
 
-  useEffect(() => {
-    if (persistedMessages && persistedMessages.length > 0) {
-      setMessages(persistedMessages as ChatMessage[]);
-    }
-  }, [persistedMessages]);
-
-  const updateAndPersistMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    setMessages((prev) => {
-      const next = updater(prev);
-      onUpdateChatHistory?.(next as PersistedChatMessage[]);
-      return next;
-    });
-  };
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [buildWelcomeMessage()]);
   const [chatInput, setChatInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [currentEmergency, setCurrentEmergency] = useState<any | null>(null);
@@ -124,6 +205,57 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
   const [isKbModalOpen, setIsKbModalOpen] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
+  const activeRequestIdRef = useRef<string | null>(null);
+  const lastUserIdRef = useRef<string>(user?.id || 'local-user');
+
+  // Reconcile persisted per-user chat turns without duplicating or wiping transient error/follow-up states
+  useEffect(() => {
+    const activeUid = user?.id || 'local-user';
+    const userChanged = lastUserIdRef.current !== activeUid;
+    lastUserIdRef.current = activeUid;
+
+    if (userChanged) {
+      isSubmittingRef.current = false;
+      activeRequestIdRef.current = null;
+      setIsProcessing(false);
+      setCurrentEmergency(null);
+    }
+
+    const userSaved = savedAiChats
+      .filter((c) => c.userId === activeUid)
+      .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+      .map((c): ChatMessage => ({
+        id: c.id,
+        sender: c.sender,
+        text: c.text,
+        timestamp: new Date(c.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        loggedSymptom: c.loggedSymptom,
+        isAiGenerated: c.isAiGenerated,
+        citations: c.citations?.map((ci) => ({
+          title: ci.title,
+          publisher: ci.publisher || 'Verified Reference',
+          section: ci.section,
+          url: ci.url,
+        })),
+        clinicalWarnings: c.clinicalWarnings,
+        isEmergency: c.isEmergency,
+        sharedWithDoctor: c.sharedWithDoctor,
+      }));
+
+    if (userChanged) {
+      setMessages([buildWelcomeMessage(), ...userSaved]);
+      return;
+    }
+
+    setMessages((prev) => {
+      let next = prev.length > 0 ? prev.slice() : [buildWelcomeMessage()];
+      for (const savedMsg of userSaved) {
+        next = upsertChatMessageById(next, savedMsg);
+      }
+      return next;
+    });
+  }, [user?.id, savedAiChats]);
 
   // Manual quick-add form state in the right panel
   const [manualSymptom, setManualSymptom] = useState('');
@@ -167,88 +299,232 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
     return trimmed.length > 42 ? `${trimmed.slice(0, 42)}...` : trimmed;
   };
 
-  const handleSendMessage = async (textOverride?: string, presetSeverity?: 'mild' | 'moderate' | 'severe') => {
-    const raw = sanitizeInput(textOverride ?? chatInput);
-    if (!raw || isProcessing) return;
+  const submitSymptomMessage = async (
+    rawText: string,
+    options?: {
+      severity?: 'mild' | 'moderate' | 'severe';
+      isQuickChip?: boolean;
+    }
+  ) => {
+    // Synchronous ref lock prevents concurrent submissions before React state re-renders
+    if (isSubmittingRef.current) return;
 
-    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const raw = sanitizeInput(rawText);
+    if (!raw) return;
+
+    const requestId = createSubmissionId();
+    const activeUserId = user?.id || 'local-user';
+    isSubmittingRef.current = true;
+    activeRequestIdRef.current = requestId;
+    setIsProcessing(true);
+
+    if (!options?.isQuickChip) {
+      setChatInput('');
+    }
+
+    const nowIso = new Date().toISOString();
+    const nowTime = new Date(nowIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const userMsgId = `u-${requestId}`;
     const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
+      id: userMsgId,
       sender: 'user',
       text: raw,
       timestamp: nowTime,
+      sharedWithDoctor: shareChatWithDoctor,
     };
-
-    if (!textOverride) setChatInput('');
 
     const detectedSymptom = detectSymptomLabel(raw);
-    const detectedSeverity = presetSeverity ?? detectSeverity(raw);
+    const detectedSeverity = options?.severity ?? detectSeverity(raw);
+    const historyForApi = messages.map((m) => ({ sender: m.sender, text: m.text }));
 
-    // Save user symptom to Doctor Visit Journal
-    await onAddIssue({
-      symptom: detectedSymptom,
-      severity: detectedSeverity,
-      notes: textOverride ? `Reported via quick chip: ${raw}` : raw,
-      reportedVia: 'chatbot',
-      discussedWithDoctor: false,
-      aiGenerated: false,
-    });
+    // Add single optimistic user bubble via id-based upsert (never duplicates on persisted sync)
+    setMessages((prev) => upsertChatMessageById(prev, userMsg));
 
-    updateAndPersistMessages(prev => [...prev, userMsg]);
-    setIsProcessing(true);
+    try {
+      // Save user symptom to Doctor Visit Journal
+      try {
+        await onAddIssue({
+          symptom: detectedSymptom,
+          severity: detectedSeverity,
+          notes: options?.isQuickChip ? `Reported via quick chip: ${raw}` : raw,
+          reportedVia: 'chatbot',
+          discussedWithDoctor: false,
+          aiGenerated: false,
+        });
+      } catch {
+        // Continue chat submission even if local journal write had an issue
+      }
 
-    // Call Local LLM + RAG backend
-    const apiRes = await sendChatMessage(
-      raw,
-      messages.map(m => ({ sender: m.sender, text: m.text }))
-    );
+      if (onSaveAiChatEntry) {
+        try {
+          await onSaveAiChatEntry({
+            id: userMsgId,
+            userId: activeUserId,
+            sender: 'user',
+            text: raw,
+            timestamp: nowIso,
+            isAiGenerated: false,
+            loggedSymptom: detectedSymptom,
+            sharedWithDoctor: shareChatWithDoctor,
+          });
+        } catch {
+          // Local persistence failure shouldn't block chatbot response
+        }
+      }
 
-    setIsProcessing(false);
+      // Abort silently if user switched profiles or a newer submission superseded this request
+      if (activeRequestIdRef.current !== requestId || lastUserIdRef.current !== activeUserId) {
+        return;
+      }
 
-    if (apiRes.isEmergency) {
-      setCurrentEmergency(apiRes.emergencyDetails);
-      const emergencyMsg: ChatMessage = {
-        id: `b-${Date.now() + 1}`,
+      // Build strictly user-isolated personal history payload only when user consent is active
+      const consentGranted = Boolean(user?.aiHistoryConsent);
+      const personalHistoryPayload: PersonalHistoryPayload | undefined = consentGranted
+        ? {
+            userId: activeUserId,
+            conditions: conditions.filter((c) => c.userId === activeUserId),
+            surgeries: surgeries.filter((s) => s.userId === activeUserId),
+            medications: [
+              ...medications.map((m) => ({
+                userId: activeUserId,
+                name: m.name,
+                dosageStrength: m.dosageStrength,
+                status: 'current',
+                dosageInstructions: m.dosageInstructions,
+                notes: m.notes,
+                source: 'prescription',
+                recordedDate: m.updatedAt || m.createdAt,
+                verificationStatus: 'verified',
+              })),
+              ...medicationHistory.filter((m) => m.userId === activeUserId),
+            ],
+            allergies: allergies.filter((a) => a.userId === activeUserId),
+            familyHistory: familyHistory.filter((f) => f.userId === activeUserId),
+            reports: reports.filter((r) => r.userId === activeUserId),
+            vitals: {
+              bloodPressure: bloodPressure.filter((b) => b.userId === activeUserId),
+              glucose: glucoseReadings.filter((g) => g.userId === activeUserId),
+              heartRate: heartRateReadings.filter((h) => h.userId === activeUserId),
+              activity: activityRecords.filter((a) => a.userId === activeUserId),
+            },
+          }
+        : undefined;
+
+      // Call Local LLM + RAG backend with lifecycle requestId
+      const apiRes = await sendChatMessage(raw, historyForApi, {
+        requestId,
+        userId: activeUserId,
+        historyConsentGranted: consentGranted,
+        personalHistory: personalHistoryPayload,
+      });
+
+      // Discard stale response if user switched accounts or request was invalidated
+      if (activeRequestIdRef.current !== requestId || lastUserIdRef.current !== activeUserId) {
+        return;
+      }
+
+      const botId = `b-${requestId}`;
+      const botIso = new Date().toISOString();
+      const botTime = new Date(botIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+      if (apiRes.isEmergency) {
+        setCurrentEmergency(apiRes.emergencyDetails);
+        const emergencyMsg: ChatMessage = {
+          id: botId,
+          sender: 'bot',
+          text: apiRes.reply,
+          timestamp: botTime,
+          isEmergency: true,
+          isAiGenerated: true,
+          emergencyDetails: apiRes.emergencyDetails,
+          citations: apiRes.citations,
+          relevantHistoryUsed: apiRes.relevantHistoryUsed,
+          clinicalWarnings: apiRes.clinicalWarnings,
+          sharedWithDoctor: shareChatWithDoctor,
+        };
+        setMessages((prev) => upsertChatMessageById(prev, emergencyMsg));
+        if (onSaveAiChatEntry) {
+          await onSaveAiChatEntry({
+            id: botId,
+            userId: activeUserId,
+            sender: 'bot',
+            text: apiRes.reply,
+            timestamp: botIso,
+            isAiGenerated: true,
+            loggedSymptom: detectedSymptom,
+            citations: apiRes.citations,
+            clinicalWarnings: apiRes.clinicalWarnings,
+            isEmergency: true,
+            sharedWithDoctor: shareChatWithDoctor,
+          });
+        }
+        return;
+      }
+
+      if (!apiRes.success) {
+        // Clear honest offline error without duplicating user bubble or retrying
+        const errorBotMsg: ChatMessage = {
+          id: botId,
+          sender: 'bot',
+          text: `⚠️ **Local AI Model Status:**\n\n${apiRes.error || 'The local LLM service is currently unavailable.'}\n\n*Your reported symptom "${detectedSymptom}" was safely recorded in your local Doctor Visit Journal.*`,
+          timestamp: botTime,
+          loggedSymptom: detectedSymptom,
+          error: apiRes.error,
+          citations: apiRes.citations,
+          relevantHistoryUsed: apiRes.relevantHistoryUsed,
+          clinicalWarnings: apiRes.clinicalWarnings,
+        };
+        setMessages((prev) => upsertChatMessageById(prev, errorBotMsg));
+        return;
+      }
+
+      // Success response with citations, personalized history context, and follow-up questions
+      const successBotMsg: ChatMessage = {
+        id: botId,
         sender: 'bot',
         text: apiRes.reply,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        isEmergency: true,
-        emergencyDetails: apiRes.emergencyDetails,
-        citations: apiRes.citations,
-      };
-      updateAndPersistMessages(prev => [...prev, emergencyMsg]);
-      return;
-    }
-
-    if (!apiRes.success) {
-      // Clear honest offline error without fake responses
-      const errorBotMsg: ChatMessage = {
-        id: `b-${Date.now() + 1}`,
-        sender: 'bot',
-        text: `⚠️ **Local AI Model Status:**\n\n${apiRes.error || 'The local LLM service is currently unavailable.'}\n\n*Your reported symptom "${detectedSymptom}" was safely recorded in your local Doctor Visit Journal.*`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: botTime,
         loggedSymptom: detectedSymptom,
-        error: apiRes.error,
+        isAiGenerated: true,
         citations: apiRes.citations,
+        followUpQuestions: apiRes.followUpQuestions,
+        relevantHistoryUsed: apiRes.relevantHistoryUsed,
+        clinicalWarnings: apiRes.clinicalWarnings,
+        missingInfo: apiRes.missingInfo,
+        contradictions: apiRes.contradictions,
+        historyConsentActive: apiRes.historyConsentActive,
+        savedToDoctorNotes: false,
+        sharedWithDoctor: shareChatWithDoctor,
       };
-      updateAndPersistMessages(prev => [...prev, errorBotMsg]);
-      return;
+
+      setMessages((prev) => upsertChatMessageById(prev, successBotMsg));
+
+      if (onSaveAiChatEntry) {
+        await onSaveAiChatEntry({
+          id: botId,
+          userId: activeUserId,
+          sender: 'bot',
+          text: apiRes.reply,
+          timestamp: botIso,
+          isAiGenerated: true,
+          loggedSymptom: detectedSymptom,
+          citations: apiRes.citations,
+          clinicalWarnings: apiRes.clinicalWarnings,
+          sharedWithDoctor: shareChatWithDoctor,
+        });
+      }
+    } finally {
+      if (activeRequestIdRef.current === requestId) {
+        isSubmittingRef.current = false;
+        activeRequestIdRef.current = null;
+        setIsProcessing(false);
+      }
     }
+  };
 
-    // Success response with citations and follow-up questions
-    const successBotMsg: ChatMessage = {
-      id: `b-${Date.now() + 1}`,
-      sender: 'bot',
-      text: apiRes.reply,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      loggedSymptom: detectedSymptom,
-      isAiGenerated: true,
-      citations: apiRes.citations,
-      followUpQuestions: apiRes.followUpQuestions,
-      savedToDoctorNotes: false,
-    };
-
-    updateAndPersistMessages(prev => [...prev, successBotMsg]);
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitSymptomMessage(chatInput, { isQuickChip: false });
   };
 
   const handleSaveAiRecommendationToNotes = async (msg: ChatMessage) => {
@@ -264,8 +540,8 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
       consentGivenToSave: true,
     });
 
-    updateAndPersistMessages(prev =>
-      prev.map(m => (m.id === msg.id ? { ...m, savedToDoctorNotes: true } : m))
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, savedToDoctorNotes: true } : m))
     );
   };
 
@@ -388,9 +664,53 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
             </div>
 
             <div className="flex items-center space-x-2">
+              {onToggleAiConsent && (
+                <label
+                  className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer border transition-colors ${
+                    user?.aiHistoryConsent
+                      ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                      : 'bg-white text-charcoal-600 border-charcoal-200'
+                  }`}
+                  title="Control whether local Symptom Chatbot can retrieve your personal Medical History"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(user?.aiHistoryConsent)}
+                    onChange={(e) => onToggleAiConsent(e.target.checked)}
+                    className="h-3 w-3 accent-emerald-700"
+                  />
+                  <span>{user?.aiHistoryConsent ? 'History Consent: ON' : 'History Consent: OFF'}</span>
+                </label>
+              )}
+              <label
+                className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer border transition-colors ${
+                  shareChatWithDoctor
+                    ? 'bg-sky-100 text-sky-900 border-sky-300'
+                    : 'bg-white text-charcoal-600 border-charcoal-200'
+                }`}
+                title="Explicitly allow new chat messages to be visible to doctors authorized for AI Conversations"
+              >
+                <input
+                  type="checkbox"
+                  checked={shareChatWithDoctor}
+                  onChange={(e) => setShareChatWithDoctor(e.target.checked)}
+                  className="h-3 w-3 accent-sky-700"
+                />
+                <span>{shareChatWithDoctor ? 'Share Chats: ON' : 'Share Chats: OFF'}</span>
+              </label>
+              {onNavigateToHistory && (
+                <button
+                  type="button"
+                  onClick={onNavigateToHistory}
+                  className="hidden sm:inline-flex items-center space-x-1 px-2 py-1 rounded-full bg-white border border-charcoal-200 hover:border-emerald-300 text-[10px] font-semibold text-charcoal-700"
+                >
+                  <ClipboardList className="w-3 h-3 text-emerald-700" />
+                  <span>History</span>
+                </button>
+              )}
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center space-x-1">
                 <ShieldCheck className="w-3 h-3 text-emerald-700" />
-                <span>Local & Private</span>
+                <span className="hidden sm:inline">Local &amp; Private</span>
               </span>
             </div>
           </div>
@@ -431,6 +751,48 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
                     {msg.text}
                   </div>
 
+                  {/* Clinical Warnings / Contradictions / Missing Info */}
+                  {((msg.clinicalWarnings && msg.clinicalWarnings.length > 0) ||
+                    (msg.contradictions && msg.contradictions.length > 0)) && (
+                    <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[10px] text-amber-950 space-y-1">
+                      <span className="font-bold flex items-center space-x-1 text-amber-800">
+                        <AlertTriangle className="w-3 h-3" />
+                        <span>Clinical Safety &amp; Record Checks:</span>
+                      </span>
+                      {msg.clinicalWarnings?.map((w, idx) => (
+                        <p key={`w-${idx}`}>• {w}</p>
+                      ))}
+                      {msg.contradictions?.map((c, idx) => (
+                        <p key={`c-${idx}`}>• {c}</p>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Relevant Personal Medical History Used */}
+                  {msg.relevantHistoryUsed && msg.relevantHistoryUsed.length > 0 && (
+                    <div className="mt-2 pt-2 border-t border-charcoal-100/80 space-y-1">
+                      <span className="text-[10px] font-bold text-emerald-900 uppercase tracking-wider flex items-center space-x-1">
+                        <Lock className="w-3 h-3 text-emerald-700" />
+                        <span>Personal History Context Used ({user?.fullName || 'Local User'}):</span>
+                      </span>
+                      <div className="flex flex-col gap-1">
+                        {msg.relevantHistoryUsed.slice(0, 5).map((item, idx) => (
+                          <div
+                            key={idx}
+                            className="text-[10px] bg-emerald-50/70 p-1.5 rounded-lg border border-emerald-200/70 flex flex-col"
+                          >
+                            <span className="font-semibold text-emerald-950">
+                              [{item.category}] {item.summary}
+                            </span>
+                            <span className="text-[9px] text-emerald-800">
+                              {item.whyRelevant} · {item.source} · {item.recordedDate?.split('T')[0]} · {item.verificationStatus}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Verified Medical Reference Citations */}
                   {msg.citations && msg.citations.length > 0 && (
                     <div className="mt-2 pt-2 border-t border-charcoal-100/80 space-y-1">
@@ -445,7 +807,7 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
                             className="text-[10px] bg-charcoal-50 p-1.5 rounded-lg border border-charcoal-100 flex items-center justify-between"
                           >
                             <span className="text-charcoal-700 font-medium">
-                              [{idx + 1}] {cite.title} ({cite.publisher})
+                              [{idx + 1}] {cite.title}{cite.section ? ` — ${cite.section}` : ''} ({cite.publisher})
                             </span>
                             {cite.url && (
                               <a
@@ -476,8 +838,9 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
                           <button
                             key={idx}
                             type="button"
-                            onClick={() => handleSendMessage(q)}
-                            className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[10px] text-emerald-900 font-medium border border-emerald-200 transition-colors text-left"
+                            disabled={isProcessing}
+                            onClick={() => submitSymptomMessage(q, { isQuickChip: true })}
+                            className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[10px] text-emerald-900 font-medium border border-emerald-200 transition-colors text-left disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             ↳ {q}
                           </button>
@@ -486,33 +849,63 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
                     </div>
                   )}
 
-                  {/* Explicit Consent to Save AI Summary to Doctor Notes */}
-                  {msg.sender === 'bot' && !msg.isEmergency && !msg.error && (
-                    <div className="pt-2 border-t border-charcoal-100 flex items-center justify-between text-[10px]">
-                      {msg.savedToDoctorNotes ? (
-                        <div className="flex items-center space-x-1 text-emerald-700 font-bold">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Saved to Doctor Visit Journal</span>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleSaveAiRecommendationToNotes(msg)}
-                          className="px-2.5 py-1 rounded-lg bg-charcoal-900 hover:bg-charcoal-800 text-white font-semibold flex items-center space-x-1 transition-all"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>Save this note for Doctor Visit</span>
-                        </button>
-                      )}
+                  {/* Explicit Consent to Save AI Summary to Doctor Notes or Share Chat Entry */}
+                  {msg.sender === 'bot' && !msg.error && msg.id !== 'welcome-1' && (
+                    <div className="pt-2 border-t border-charcoal-100 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                      <div className="flex items-center gap-1.5">
+                        {msg.savedToDoctorNotes ? (
+                          <div className="flex items-center space-x-1 text-emerald-700 font-bold">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Saved to Doctor Visit Journal</span>
+                          </div>
+                        ) : (
+                          !msg.isEmergency && (
+                            <button
+                              type="button"
+                              onClick={() => handleSaveAiRecommendationToNotes(msg)}
+                              className="px-2.5 py-1 rounded-lg bg-charcoal-900 hover:bg-charcoal-800 text-white font-semibold flex items-center space-x-1 transition-all"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Save to Doctor Journal</span>
+                            </button>
+                          )
+                        )}
+                        {onToggleAiChatShare && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleAiChatShare(msg.id, !msg.sharedWithDoctor)}
+                            className={`px-2 py-1 rounded-lg border font-semibold transition-all ${
+                              msg.sharedWithDoctor
+                                ? 'bg-sky-50 border-sky-300 text-sky-900'
+                                : 'bg-white border-charcoal-200 text-charcoal-600 hover:bg-charcoal-50'
+                            }`}
+                          >
+                            {msg.sharedWithDoctor ? '✓ Shared w/ Doctor' : 'Share w/ Doctor'}
+                          </button>
+                        )}
+                      </div>
                       <span className="text-charcoal-400 text-[9px]">{msg.timestamp}</span>
                     </div>
                   )}
 
-                  {/* Timestamp for user message */}
+                  {/* Timestamp & Sharing Toggle for user message */}
                   {msg.sender === 'user' && (
-                    <span className="block text-[9px] mt-1 text-emerald-200 text-right">
-                      {msg.timestamp}
-                    </span>
+                    <div className="flex items-center justify-end gap-2 mt-1">
+                      {onToggleAiChatShare && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleAiChatShare(msg.id, !msg.sharedWithDoctor)}
+                          className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${
+                            msg.sharedWithDoctor
+                              ? 'bg-emerald-700 border-emerald-500 text-white'
+                              : 'bg-emerald-900/40 border-emerald-700 text-emerald-100'
+                          }`}
+                        >
+                          {msg.sharedWithDoctor ? 'Shared' : 'Private'}
+                        </button>
+                      )}
+                      <span className="text-[9px] text-emerald-200">{msg.timestamp}</span>
+                    </div>
                   )}
                 </div>
               </div>
@@ -541,8 +934,9 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
                 <button
                   key={item.label}
                   type="button"
-                  onClick={() => handleSendMessage(`I'm experiencing ${item.label.toLowerCase()} today.`, item.severity)}
-                  className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-50 border border-charcoal-200 hover:border-emerald-300 text-[11px] font-medium text-charcoal-700 transition-colors shadow-2xs"
+                  disabled={isProcessing}
+                  onClick={() => submitSymptomMessage(`I'm experiencing ${item.label.toLowerCase()} today.`, { severity: item.severity, isQuickChip: true })}
+                  className="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-50 border border-charcoal-200 hover:border-emerald-300 text-[11px] font-medium text-charcoal-700 transition-colors shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   + {item.label}
                 </button>
@@ -552,10 +946,7 @@ export const SymptomChatbotView: React.FC<SymptomChatbotViewProps> = ({
 
           {/* Chat Input Form */}
           <form
-            onSubmit={e => {
-              e.preventDefault();
-              handleSendMessage();
-            }}
+            onSubmit={handleFormSubmit}
             className="p-3 border-t border-charcoal-100 bg-white flex items-center space-x-2"
           >
             <input

@@ -40,6 +40,9 @@ def _kv_credentials() -> tuple[Optional[str], Optional[str]]:
 
 
 def get_db_path() -> str:
+    override = os.getenv("HEALTHVAULT_DB_PATH")
+    if override:
+        return override
     if os.getenv("VERCEL") or not os.access(BACKEND_DIR, os.W_OK):
         return "/tmp/healthvault.db"
     return os.path.join(BACKEND_DIR, "healthvault.db")

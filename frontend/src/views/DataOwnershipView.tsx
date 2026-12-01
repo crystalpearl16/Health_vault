@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ShieldCheck,
   Database,
@@ -16,7 +16,9 @@ import {
   Eye,
   Info,
   Trash2,
-  Paperclip
+  Paperclip,
+  Stethoscope,
+  Radio
 } from 'lucide-react';
 import {
   UserProfile,
@@ -25,7 +27,8 @@ import {
   CaregiverConfig,
   ConsultationBooking,
   RecordSharingConsent,
-  MedicalDocumentMeta
+  MedicalDocumentMeta,
+  VerifiedDoctorProfile
 } from '../types';
 import {
   isWebCryptoAvailable,
@@ -42,6 +45,14 @@ import {
   fetchServerVaultBackup,
   VaultBackupMeta
 } from '../utils/vaultApi';
+import {
+  fetchDoctorDirectory,
+  fetchPatientDoctorActivity,
+  linkPatientEmergencyNfcCard,
+  revokeDoctorSharingConsent,
+} from '../utils/doctorApi';
+import { authorizeExistingPatientForDoctor } from '../utils/patientDoctorSync';
+import { getExistingPatientBundle } from '../db/demoData';
 
 interface DataOwnershipViewProps {
   user: UserProfile | null;
@@ -53,6 +64,20 @@ interface DataOwnershipViewProps {
   documents?: MedicalDocumentMeta[];
   onRefreshDocuments?: () => Promise<void>;
   onRevokeConsent: (consentId: string) => Promise<void>;
+  onGrantDoctorConsent?: (payload: {
+    doctorId: string;
+    doctorName: string;
+    consultationId?: string;
+    shareMedications: boolean;
+    shareMedicalHistory: boolean;
+    shareReports: boolean;
+    shareVitals: boolean;
+    shareSymptoms: boolean;
+    shareRecentLogs: boolean;
+    shareHealthInsights: boolean;
+    shareAiConversations: boolean;
+    expiresInDays?: number;
+  }) => Promise<void>;
   onRestoreVaultData: (vaultData: any) => Promise<void>;
 }
 
@@ -66,6 +91,7 @@ export const DataOwnershipView: React.FC<DataOwnershipViewProps> = ({
   documents = [],
   onRefreshDocuments,
   onRevokeConsent,
+  onGrantDoctorConsent,
   onRestoreVaultData,
 }) => {
   const [activeTab, setActiveTab] = useState<'my_data' | 'consent' | 'export' | 'security'>('my_data');
@@ -88,6 +114,67 @@ export const DataOwnershipView: React.FC<DataOwnershipViewProps> = ({
   React.useEffect(() => {
     listServerVaultBackups().then(setServerBackups);
   }, []);
+
+  // Doctor Consent & Emergency NFC Card states
+  const [doctors, setDoctors] = useState<VerifiedDoctorProfile[]>([]);
+  const [selectedDocId, setSelectedDocId] = useState('doc-01');
+  const [selectedConsultId, setSelectedConsultId] = useState('');
+  const [expiresInDays, setExpiresInDays] = useState(30);
+  const [gMeds, setGMeds] = useState(true);
+  const [gHistory, setGHistory] = useState(true);
+  const [gReports, setGReports] = useState(true);
+  const [gVitals, setGVitals] = useState(true);
+  const [gSymptoms, setGSymptoms] = useState(true);
+  const [gLogs, setGLogs] = useState(true);
+  const [gAiChats, setGAiChats] = useState(false);
+  const [consentMsg, setConsentMsg] = useState<string | null>(null);
+  const [demoAuthBusy, setDemoAuthBusy] = useState(false);
+  const [demoAuthStatus, setDemoAuthStatus] = useState<{
+    greenConsents?: any[];
+    redConsents?: any[];
+    message?: string;
+  }>({});
+  const [nfcCardUid, setNfcCardUid] = useState('');
+  const [nfcMsg, setNfcMsg] = useState<string | null>(null);
+  const [doctorActivity, setDoctorActivity] = useState<{
+    patientNfcUid: string | null;
+    consents: any[];
+    clinicalNotes: any[];
+    auditLogs: any[];
+  } | null>(null);
+
+  const loadDoctorSharingState = async () => {
+    const [docs, activity, greenAct, redAct] = await Promise.all([
+      fetchDoctorDirectory(),
+      user?.id ? fetchPatientDoctorActivity(user.id) : Promise.resolve(null),
+      fetchPatientDoctorActivity('user-ananya-01'),
+      fetchPatientDoctorActivity('user-vikram-02'),
+    ]);
+    setDoctors(docs);
+    if (activity) {
+      setDoctorActivity(activity);
+      if (activity.patientNfcUid && !nfcCardUid) {
+        setNfcCardUid(activity.patientNfcUid);
+      }
+    }
+    setDemoAuthStatus((prev) => ({
+      ...prev,
+      greenConsents: (greenAct?.consents || []).filter((c) => c.status === 'active'),
+      redConsents: (redAct?.consents || []).filter((c) => c.status === 'active'),
+    }));
+  };
+
+  useEffect(() => {
+    if (!selectedConsultId && consultations.length > 0) {
+      setSelectedConsultId(consultations[0].id);
+    }
+  }, [consultations, selectedConsultId]);
+
+  useEffect(() => {
+    if (activeTab === 'consent') {
+      loadDoctorSharingState();
+    }
+  }, [activeTab, user?.id]);
 
   // Encryption states
   const [passphrase, setPassphrase] = useState('');
@@ -654,6 +741,367 @@ export const DataOwnershipView: React.FC<DataOwnershipViewProps> = ({
               )}
             </div>
           </div>
+
+          {/* Grant Verified Doctor Access */}
+          {onGrantDoctorConsent && (
+            <div className="p-5 rounded-2xl bg-surface border border-emerald-200/80 shadow-xs space-y-4">
+              <div className="flex items-center justify-between border-b border-charcoal-100 pb-3">
+                <h3 className="text-sm font-bold text-charcoal-900 flex items-center space-x-2">
+                  <Stethoscope className="w-4 h-4 text-emerald-700" />
+                  <span>Authorize a Verified Doctor (Current Active Patient)</span>
+                </h3>
+                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full">
+                  Consultation-Linked · Expiring · Revocable
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-charcoal-700 mb-1">Select Clinician</label>
+                  <select
+                    value={selectedDocId}
+                    onChange={(e) => setSelectedDocId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-charcoal-200 bg-white text-xs"
+                  >
+                    {doctors.length === 0 ? (
+                      <option value="doc-01">Dr. Sarah Mitchell, MD</option>
+                    ) : (
+                      doctors.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name} ({d.specialty})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-charcoal-700 mb-1">Linked Consultation</label>
+                  <select
+                    value={selectedConsultId}
+                    onChange={(e) => setSelectedConsultId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-charcoal-200 bg-white text-xs"
+                  >
+                    {consultations.length === 0 ? (
+                      <option value="">Standing Consultation Consent</option>
+                    ) : (
+                      consultations.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.date} · {c.clinicianName} ({c.status})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-charcoal-700 mb-1">Access Expiry Window</label>
+                  <select
+                    value={expiresInDays}
+                    onChange={(e) => setExpiresInDays(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl border border-charcoal-200 bg-white text-xs"
+                  >
+                    <option value={7}>Expires in 7 days</option>
+                    <option value={30}>Expires in 30 days</option>
+                    <option value={90}>Expires in 90 days</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                {[
+                  { label: 'Medications', val: gMeds, set: setGMeds },
+                  { label: 'Medical History', val: gHistory, set: setGHistory },
+                  { label: 'Reports', val: gReports, set: setGReports },
+                  { label: 'Vitals (BP/Glu)', val: gVitals, set: setGVitals },
+                  { label: 'Symptoms', val: gSymptoms, set: setGSymptoms },
+                  { label: 'Dose Logs', val: gLogs, set: setGLogs },
+                  { label: 'Shared AI Chats', val: gAiChats, set: setGAiChats },
+                ].map((item) => (
+                  <label key={item.label} className="inline-flex items-center space-x-1.5 text-[11px] font-medium text-charcoal-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={item.val}
+                      onChange={(e) => item.set(e.target.checked)}
+                      className="accent-emerald-700"
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
+
+              {consentMsg && (
+                <p className="text-xs text-emerald-800 bg-emerald-50 p-2.5 rounded-xl border border-emerald-200 font-semibold">
+                  {consentMsg}
+                </p>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const doc = doctors.find((d) => d.id === selectedDocId);
+                    await onGrantDoctorConsent({
+                      doctorId: selectedDocId,
+                      doctorName: doc?.name || selectedDocId,
+                      consultationId: selectedConsultId || undefined,
+                      shareMedications: gMeds,
+                      shareMedicalHistory: gHistory,
+                      shareReports: gReports,
+                      shareVitals: gVitals,
+                      shareSymptoms: gSymptoms,
+                      shareRecentLogs: gLogs,
+                      shareHealthInsights: false,
+                      shareAiConversations: gAiChats,
+                      expiresInDays,
+                    });
+                    setConsentMsg(`Authorized ${doc?.name || selectedDocId} (expires in ${expiresInDays} days). Synced selected records for Doctor Portal review.`);
+                    await loadDoctorSharingState();
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold"
+                >
+                  Grant &amp; Sync Doctor Access
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Demo Authorization Flow for the Two Existing HealthVault Patients */}
+          <div className="p-5 rounded-2xl bg-amber-50/60 border border-amber-200 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-200/80 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-amber-950 flex items-center space-x-2">
+                  <ShieldCheck className="w-4 h-4 text-amber-700" />
+                  <span>Demo Authorization Flow — Two Existing HealthVault Patients</span>
+                </h3>
+                <p className="text-[11px] text-amber-900 mt-0.5">
+                  Explicitly syncs &amp; authorizes the actual existing Patient Portal records for <strong>Ananya Sharma</strong> (<code>user-ananya-01</code>) and <strong>Vikram Mehta</strong> (<code>user-vikram-02</code>) via consultation-linked consents without weakening backend RBAC.
+                </p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold self-start">
+                Hackathon Demo Consent Bridge
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {[
+                { type: 'green' as const, id: 'user-ananya-01', name: 'Ananya Sharma', subtitle: 'Green Profile · consult-01 · Dr. Sarah Mitchell, MD', activeConsents: demoAuthStatus.greenConsents || [] },
+                { type: 'red' as const, id: 'user-vikram-02', name: 'Vikram Mehta', subtitle: 'Red Profile · consult-red-01 · Dr. Sarah Mitchell, MD', activeConsents: demoAuthStatus.redConsents || [] },
+              ].map((pt) => {
+                const isAuthorized = pt.activeConsents.some((c) => c.doctorId === selectedDocId);
+                return (
+                  <div key={pt.id} className="p-3.5 rounded-xl bg-white border border-amber-200/80 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-charcoal-900">{pt.name}</p>
+                        <p className="text-[10px] text-charcoal-500 font-mono">{pt.id}</p>
+                        <p className="text-[10px] text-charcoal-600 mt-0.5">{pt.subtitle}</p>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${isAuthorized ? 'bg-emerald-100 text-emerald-800' : 'bg-charcoal-100 text-charcoal-600'}`}>
+                        {isAuthorized ? 'Authorized' : 'Not Shared'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={demoAuthBusy}
+                        onClick={async () => {
+                          setDemoAuthBusy(true);
+                          try {
+                            const doc = doctors.find((d) => d.id === selectedDocId);
+                            const b = await getExistingPatientBundle(pt.type);
+                            const res = await authorizeExistingPatientForDoctor(pt.type, {
+                              doctorId: selectedDocId,
+                              doctorName: doc?.name || selectedDocId,
+                              scope: {
+                                shareMedications: gMeds,
+                                shareMedicalHistory: gHistory,
+                                shareReports: gReports,
+                                shareVitals: gVitals,
+                                shareSymptoms: gSymptoms,
+                                shareRecentLogs: gLogs,
+                                shareHealthInsights: false,
+                                shareAiConversations: gAiChats,
+                              },
+                              expiresInDays,
+                            });
+                            setDemoAuthStatus((prev) => ({
+                              ...prev,
+                              message: `Authorized ${res.patientName} (${b.conditions.length} conditions, ${b.medications.length} meds, ${b.reports.length} reports) linked to consultation ${res.consultationId}.`,
+                            }));
+                            await loadDoctorSharingState();
+                          } finally {
+                            setDemoAuthBusy(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-bold disabled:opacity-50"
+                      >
+                        Authorize {pt.name.split(' ')[0]}
+                      </button>
+
+                      {isAuthorized && (
+                        <button
+                          type="button"
+                          disabled={demoAuthBusy}
+                          onClick={async () => {
+                            setDemoAuthBusy(true);
+                            try {
+                              for (const c of pt.activeConsents.filter((x) => x.doctorId === selectedDocId)) {
+                                await revokeDoctorSharingConsent(c.id, pt.id);
+                              }
+                              setDemoAuthStatus((prev) => ({
+                                ...prev,
+                                message: `Revoked doctor access for ${pt.name}.`,
+                              }));
+                              await loadDoctorSharingState();
+                            } finally {
+                              setDemoAuthBusy(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-bold"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={demoAuthBusy}
+                onClick={async () => {
+                  setDemoAuthBusy(true);
+                  try {
+                    const doc = doctors.find((d) => d.id === selectedDocId);
+                    const opts = {
+                      doctorId: selectedDocId,
+                      doctorName: doc?.name || selectedDocId,
+                      scope: {
+                        shareMedications: gMeds,
+                        shareMedicalHistory: gHistory,
+                        shareReports: gReports,
+                        shareVitals: gVitals,
+                        shareSymptoms: gSymptoms,
+                        shareRecentLogs: gLogs,
+                        shareHealthInsights: false,
+                        shareAiConversations: gAiChats,
+                      },
+                      expiresInDays,
+                    };
+                    const r1 = await authorizeExistingPatientForDoctor('green', opts);
+                    const r2 = await authorizeExistingPatientForDoctor('red', opts);
+                    setDemoAuthStatus((prev) => ({
+                      ...prev,
+                      message: `Authorized BOTH existing patients (${r1.patientName} & ${r2.patientName}) for ${doc?.name || selectedDocId} using the category checkboxes above (expires in ${expiresInDays} days).`,
+                    }));
+                    await loadDoctorSharingState();
+                  } finally {
+                    setDemoAuthBusy(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {demoAuthBusy ? 'Syncing & Authorizing...' : 'Authorize Both Existing Patients (Consultation-Linked)'}
+              </button>
+              <span className="text-[11px] text-amber-900">
+                Uses categories &amp; expiry selected in the form above.
+              </span>
+            </div>
+
+            {demoAuthStatus.message && (
+              <p className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 p-2.5 rounded-xl font-semibold">
+                {demoAuthStatus.message}
+              </p>
+            )}
+          </div>
+
+          {/* Emergency NFC Card Link & Clinician Audit / Notes */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="p-5 rounded-2xl bg-surface border border-charcoal-100 shadow-xs space-y-3">
+              <h3 className="text-sm font-bold text-charcoal-900 flex items-center space-x-2">
+                <Radio className="w-4 h-4 text-emerald-700" />
+                <span>Patient Emergency NFC Card ID</span>
+              </h3>
+              <p className="text-[11px] text-charcoal-600">
+                Link your personal HealthVault NFC card UID so verified doctors can verify authorization or execute audited emergency break-glass if needed.
+              </p>
+              <div className="flex items-center space-x-2">
+                <input
+                  type="text"
+                  value={nfcCardUid}
+                  onChange={(e) => setNfcCardUid(e.target.value)}
+                  placeholder="e.g. HV-CARD-ANANYA01"
+                  className="flex-1 px-3 py-2 rounded-xl border border-charcoal-200 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!user?.id || !nfcCardUid.trim()) return;
+                    await linkPatientEmergencyNfcCard(user.id, user.fullName, nfcCardUid.trim());
+                    setNfcMsg(`Linked Emergency NFC Card: ${nfcCardUid.trim()}`);
+                    await loadDoctorSharingState();
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-charcoal-900 text-white text-xs font-bold"
+                >
+                  Link Card
+                </button>
+              </div>
+              {nfcMsg && <p className="text-[11px] text-emerald-800 font-semibold">{nfcMsg}</p>}
+            </div>
+
+            <div className="p-5 rounded-2xl bg-surface border border-charcoal-100 shadow-xs space-y-3">
+              <h3 className="text-sm font-bold text-charcoal-900 flex items-center space-x-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                <span>Doctor Access &amp; Clinical Notes Audit ({doctorActivity?.auditLogs?.length || 0})</span>
+              </h3>
+              <div className="max-h-44 overflow-y-auto space-y-2 text-[11px]">
+                {!doctorActivity || doctorActivity.auditLogs.length === 0 ? (
+                  <p className="text-charcoal-400">No clinician record accesses logged yet.</p>
+                ) : (
+                  doctorActivity.auditLogs.map((log) => (
+                    <div key={log.id} className="p-2 rounded-lg bg-charcoal-50 border border-charcoal-100">
+                      <span className="font-bold text-charcoal-900">{log.doctorName}</span> ·{' '}
+                      <span className="text-emerald-800 font-semibold">{log.action}</span> ({log.accessMode})
+                      <span className="block text-[10px] text-charcoal-500">
+                        {new Date(log.timestamp).toLocaleString()} {log.details ? `· ${log.details}` : ''}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
+          {doctorActivity && doctorActivity.clinicalNotes.length > 0 && (
+            <div className="p-5 rounded-2xl bg-surface border border-emerald-200 shadow-xs space-y-3">
+              <h3 className="text-sm font-bold text-charcoal-900 flex items-center space-x-2">
+                <FileText className="w-4 h-4 text-emerald-700" />
+                <span>Clinician-Authored Notes &amp; Follow-Ups ({doctorActivity.clinicalNotes.length})</span>
+              </h3>
+              <div className="space-y-2 text-xs">
+                {doctorActivity.clinicalNotes.map((cn) => (
+                  <div key={cn.id} className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200/80 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-charcoal-900">{cn.title}</span>
+                      <span className="text-[10px] text-charcoal-500">{cn.doctorName}</span>
+                    </div>
+                    <p className="text-charcoal-700">{cn.content}</p>
+                    {cn.confirmedDiagnosis && (
+                      <p className="text-emerald-900 font-semibold">Confirmed Diagnosis: {cn.confirmedDiagnosis}</p>
+                    )}
+                    {cn.followUpInstructions && (
+                      <p className="text-charcoal-600"><strong>Follow-up:</strong> {cn.followUpInstructions}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

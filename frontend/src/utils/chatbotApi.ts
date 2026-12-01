@@ -13,6 +13,32 @@ export interface MedicalCitation {
   publication_date?: string;
 }
 
+export interface RelevantHistoryItem {
+  category: string;
+  summary: string;
+  source: string;
+  recordedDate: string;
+  verificationStatus: string;
+  whyRelevant: string;
+  score: number;
+}
+
+export interface PersonalHistoryPayload {
+  userId: string;
+  conditions: any[];
+  surgeries: any[];
+  medications: any[];
+  allergies: any[];
+  familyHistory: any[];
+  reports: any[];
+  vitals: {
+    bloodPressure: any[];
+    glucose: any[];
+    heartRate: any[];
+    activity: any[];
+  };
+}
+
 export interface ChatApiResponse {
   success: boolean;
   reply: string;
@@ -28,6 +54,11 @@ export interface ChatApiResponse {
   };
   citations: MedicalCitation[];
   followUpQuestions: string[];
+  relevantHistoryUsed?: RelevantHistoryItem[];
+  clinicalWarnings?: string[];
+  missingInfo?: string[];
+  contradictions?: string[];
+  historyConsentActive?: boolean;
   modelUsed: string;
   kbStatus: string;
   error?: string | null;
@@ -53,9 +84,16 @@ export interface ChatbotStatusResponse {
 
 export async function sendChatMessage(
   message: string,
-  history?: { sender: 'bot' | 'user'; text: string }[]
+  history?: { sender: 'bot' | 'user'; text: string }[],
+  options?: {
+    requestId?: string;
+    userId?: string;
+    historyConsentGranted?: boolean;
+    personalHistory?: PersonalHistoryPayload;
+  }
 ): Promise<ChatApiResponse> {
   try {
+    const consentGranted = Boolean(options?.historyConsentGranted);
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: {
@@ -63,7 +101,11 @@ export async function sendChatMessage(
       },
       body: JSON.stringify({
         message,
+        requestId: options?.requestId,
+        userId: options?.userId,
         conversationHistory: history,
+        historyConsentGranted: consentGranted,
+        personalHistory: consentGranted ? options?.personalHistory : undefined,
       }),
     });
 

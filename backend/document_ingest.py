@@ -32,10 +32,10 @@ def clean_text(text: str) -> str:
         return ""
     # Strip null bytes & control chars (except newline/tab)
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", text)
-    # Normalize multiple whitespace into single spaces while preserving line breaks
+    # Normalize horizontal whitespace per line while preserving paragraph blank lines
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n")]
-    # Remove empty lines excess
-    cleaned = "\n".join([line for line in lines if line])
+    # Collapse 3+ consecutive newlines down to 2 (preserve paragraph boundaries)
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     return cleaned
 
 
@@ -63,12 +63,19 @@ def chunk_text(
     current_section = section
 
     for para in paragraphs:
-        # Check if para is a section header (e.g. all caps or short title)
-        if len(para) < 60 and not para.endswith((".", ":", ";")):
-            current_section = para
+        # Detect section headers (standalone short lines or lines ending with ':')
+        first_line = para.split("\n", 1)[0].strip()
+        next_section = current_section
+        if not first_line.startswith(("-", "*", "•")):
+            if first_line.endswith(":") and len(first_line) <= 110:
+                next_section = first_line.rstrip(":").strip()
+            elif len(para) < 60 and not para.endswith((".", ";")):
+                next_section = para.strip()
 
         if len(current_chunk) + len(para) + 1 <= chunk_size:
             current_chunk = f"{current_chunk}\n\n{para}".strip()
+            if next_section and current_section in (None, "General"):
+                current_section = next_section
         else:
             if current_chunk:
                 chunks.append({
@@ -77,10 +84,12 @@ def chunk_text(
                     "page": current_page,
                     "section": current_section or "General"
                 })
+                current_section = next_section
                 # Overlap: keep the tail of the current chunk
                 tail = current_chunk[-chunk_overlap:] if len(current_chunk) > chunk_overlap else ""
                 current_chunk = f"{tail}\n\n{para}".strip() if tail else para
             else:
+                current_section = next_section
                 # The paragraph itself is bigger than chunk_size, split by sentences
                 sentences = re.split(r"(?<=[.!?])\s+", para)
                 sub_chunk = ""
@@ -197,7 +206,7 @@ def extract_pdf_document(
         "title": doc_title,
         "publisher": doc_publisher,
         "source_url": source_url or file_path,
-        "publication_date": publication_date or meta.get("creationDate") or "Unknown",
+        "publication_date": doc_date,
         "version": version or "1.0",
         "added_at": datetime.datetime.utcnow().isoformat(),
         "doc_type": "pdf",
