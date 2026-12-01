@@ -6,18 +6,26 @@ Provides semantic search, document ingestion, deduplication, and metadata tracki
 
 import os
 import re
+import json
 import math
 import hashlib
 import uuid
 import datetime
 from typing import List, Dict, Any, Optional
-import chromadb
+
+# Try importing chromadb; fall back to pure-Python JSON vector store on serverless runtimes
+try:
+    import chromadb
+    _has_chromadb = True
+except Exception:
+    chromadb = None
+    _has_chromadb = False
 
 # Try importing SentenceTransformer; if not installed, use the lightweight embedding function
 try:
     from sentence_transformers import SentenceTransformer
     _has_st = True
-except ImportError:
+except Exception:
     _has_st = False
     SentenceTransformer = None
 
@@ -32,24 +40,126 @@ else:
 try:
     os.makedirs(CHROMA_DIR, exist_ok=True)
 except Exception:
-    pass
+    CHROMA_DIR = "/tmp/chroma_db"
+    os.makedirs(CHROMA_DIR, exist_ok=True)
 
-# Initialize Chroma Client (PersistentClient with fallback to EphemeralClient)
-try:
-    _client = chromadb.PersistentClient(path=CHROMA_DIR)
-except Exception:
-    _client = chromadb.EphemeralClient()
+
+class _MemoryVectorCollection:
+    """
+    Lightweight pure-Python cosine-similarity vector store implementing the subset
+    of ChromaDB Collection methods used by HealthVault. Keeps serverless cold starts
+    fast and free of SQLite/C++ runtime issues.
+    """
+
+    def __init__(self, store_path: str):
+        self.store_path = store_path
+        self._items: Dict[str, Dict[str, Any]] = {}
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            if os.path.exists(self.store_path):
+                with open(self.store_path, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                if isinstance(data, dict):
+                    self._items = data
+        except Exception:
+            self._items = {}
+
+    def _save(self) -> None:
+        try:
+            os.makedirs(os.path.dirname(self.store_path), exist_ok=True)
+            with open(self.store_path, "w", encoding="utf-8") as fh:
+                json.dump(self._items, fh)
+        except Exception:
+            pass
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def add(
+        self,
+        ids: List[str],
+        documents: List[str],
+        embeddings: List[List[float]],
+        metadatas: List[Dict[str, Any]],
+    ) -> None:
+        for item_id, doc, emb, meta in zip(ids, documents, embeddings, metadatas):
+            self._items[item_id] = {
+                "document": doc,
+                "embedding": emb,
+                "metadata": meta,
+            }
+        self._save()
+
+    def query(
+        self,
+        query_embeddings: List[List[float]],
+        n_results: int = 4,
+        include: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        if not self._items or not query_embeddings:
+            return {"documents": [[]], "metadatas": [[]], "distances": [[]]}
+
+        q = query_embeddings[0]
+        q_norm = math.sqrt(sum(x * x for x in q)) or 1.0
+        scored = []
+        for item in self._items.values():
+            emb = item.get("embedding") or []
+            dot = sum(a * b for a, b in zip(q, emb))
+            e_norm = math.sqrt(sum(x * x for x in emb)) or 1.0
+            cos_sim = dot / (q_norm * e_norm)
+            distance = max(0.0, 1.0 - cos_sim)
+            scored.append((distance, item["document"], item["metadata"]))
+
+        scored.sort(key=lambda t: t[0])
+        top = scored[:n_results]
+        return {
+            "documents": [[t[1] for t in top]],
+            "metadatas": [[t[2] for t in top]],
+            "distances": [[t[0] for t in top]],
+        }
+
+    def get(self, include: Optional[List[str]] = None) -> Dict[str, Any]:
+        return {
+            "ids": list(self._items.keys()),
+            "documents": [v["document"] for v in self._items.values()],
+            "metadatas": [v["metadata"] for v in self._items.values()],
+        }
+
+    def delete(self, ids: List[str]) -> None:
+        for item_id in ids:
+            self._items.pop(item_id, None)
+        self._save()
+
 
 COLLECTION_NAME = os.getenv("CHROMA_COLLECTION", "medical_knowledge")
-_collection = _client.get_or_create_collection(
-    name=COLLECTION_NAME,
-    metadata={"description": "HealthVault verified medical reference knowledge base"}
-)
+_collection: Any = None
+
+if _has_chromadb and chromadb is not None and not os.getenv("VERCEL"):
+    try:
+        _client = chromadb.PersistentClient(path=CHROMA_DIR)
+        _collection = _client.get_or_create_collection(
+            name=COLLECTION_NAME,
+            metadata={"description": "HealthVault verified medical reference knowledge base"},
+        )
+    except Exception:
+        try:
+            _client = chromadb.EphemeralClient()
+            _collection = _client.get_or_create_collection(
+                name=COLLECTION_NAME,
+                metadata={"description": "HealthVault verified medical reference knowledge base"},
+            )
+        except Exception:
+            _collection = None
+
+if _collection is None:
+    _collection = _MemoryVectorCollection(os.path.join(CHROMA_DIR, "fallback_rag.json"))
 
 # Load embedding model if SentenceTransformer is available
 EMBED_MODEL_NAME = os.getenv("EMBED_MODEL", "all-MiniLM-L6-v2")
 _embedder = None
-if _has_st and SentenceTransformer is not None:
+if _has_st and SentenceTransformer is not None and not os.getenv("VERCEL"):
     try:
         _embedder = SentenceTransformer(EMBED_MODEL_NAME)
     except Exception:

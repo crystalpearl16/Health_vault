@@ -373,6 +373,11 @@ export function subscribeSyncRoom(
         }
         sseHealthy = !isServerless;
         handlers.onStatusChange?.('connected');
+        // On serverless deployments (e.g. Vercel), rely on 2s incremental polling instead of reopening 20s SSE Lambdas
+        if (isServerless && eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
       });
 
       eventSource.addEventListener('sync_update', (evt: Event) => {

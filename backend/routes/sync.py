@@ -43,7 +43,9 @@ def get_db_path() -> str:
 
 
 def init_sync_db() -> None:
-    conn = sqlite3.connect(get_db_path())
+    db_file = get_db_path()
+    os.makedirs(os.path.dirname(db_file), exist_ok=True)
+    conn = sqlite3.connect(db_file)
     try:
         cursor = conn.cursor()
         cursor.execute(
@@ -63,7 +65,10 @@ def init_sync_db() -> None:
         conn.close()
 
 
-init_sync_db()
+try:
+    init_sync_db()
+except Exception:
+    pass
 
 # Active SSE subscribers per room: room_code -> set of asyncio.Queue
 _room_subscribers: Dict[str, Set[asyncio.Queue]] = defaultdict(set)

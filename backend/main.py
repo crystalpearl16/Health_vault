@@ -28,7 +28,15 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RateLimitMiddleware)
 
 # 3. Restrictive CORS
-raw_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173")
+_default_origins = (
+    "http://localhost:3000,http://127.0.0.1:3000,"
+    "http://localhost:5173,http://127.0.0.1:5173,"
+    "https://healthvault-acbh.vercel.app"
+)
+_vercel_url = os.getenv("VERCEL_URL")
+if _vercel_url:
+    _default_origins += f",https://{_vercel_url}"
+raw_origins = os.getenv("CORS_ORIGINS", _default_origins)
 allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
 
 app.add_middleware(
